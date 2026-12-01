@@ -1,4 +1,5 @@
 import type {
+  Assessment,
   AttendanceSession,
   Subject,
   SubjectEnrollment,
@@ -372,4 +373,122 @@ export async function requireTeacherSessionOwner(sessionId: string): Promise<
   }
 
   return { ok: true, data: { user: roleResult.data, session, subject } };
+}
+
+/**
+ * Ensures the caller is a TEACHER (owner or co-teacher) of the subject owning an Assessment.
+ */
+export async function requireTeacherAssessmentOwner(
+  assessmentId: string
+): Promise<
+  GuardResult<{
+    user: AuthenticatedUser;
+    assessment: Assessment;
+    subject: Subject;
+  }>
+> {
+  const roleResult = await requireRole(["TEACHER"]);
+  if (!roleResult.ok) {
+    return roleResult;
+  }
+
+  if (!UUID_REGEX.test(assessmentId)) {
+    return {
+      ok: false,
+      response: jsonError("Assessment not found.", 404, "ERR_NOT_FOUND"),
+    };
+  }
+
+  const assessmentWithSubject = await db.assessment.findUnique({
+    where: { id: assessmentId },
+    include: { subject: true },
+  });
+  if (!assessmentWithSubject) {
+    return {
+      ok: false,
+      response: jsonError("Assessment not found.", 404, "ERR_NOT_FOUND"),
+    };
+  }
+
+  const { subject, ...assessment } = assessmentWithSubject;
+  const isOwner = subject.teacherId === roleResult.data.id;
+  const isCoTeacher = isOwner
+    ? false
+    : await isUserSubjectCoTeacher(subject.id, roleResult.data.id);
+
+  if (!isOwner && !isCoTeacher) {
+    return {
+      ok: false,
+      response: jsonError(
+        "You do not own this assessment.",
+        403,
+        "ERR_SUBJECT_FORBIDDEN"
+      ),
+    };
+  }
+
+  return { ok: true, data: { user: roleResult.data, assessment, subject } };
+}
+
+/**
+ * Ensures the caller is an enrolled STUDENT in the subject owning the specified Assessment.
+ */
+export async function requireStudentAssessmentMember(
+  assessmentId: string
+): Promise<
+  GuardResult<{
+    user: AuthenticatedUser;
+    assessment: Assessment;
+    subject: Subject;
+    enrollment: SubjectEnrollment;
+  }>
+> {
+  const roleResult = await requireRole(["STUDENT"]);
+  if (!roleResult.ok) {
+    return roleResult;
+  }
+
+  if (!UUID_REGEX.test(assessmentId)) {
+    return {
+      ok: false,
+      response: jsonError("Assessment not found.", 404, "ERR_NOT_FOUND"),
+    };
+  }
+
+  const assessmentWithSubject = await db.assessment.findUnique({
+    where: { id: assessmentId },
+    include: { subject: true },
+  });
+  if (!assessmentWithSubject) {
+    return {
+      ok: false,
+      response: jsonError("Assessment not found.", 404, "ERR_NOT_FOUND"),
+    };
+  }
+
+  const { subject, ...assessment } = assessmentWithSubject;
+  const enrollment = await db.subjectEnrollment.findUnique({
+    where: {
+      subjectId_studentId: {
+        subjectId: subject.id,
+        studentId: roleResult.data.id,
+      },
+    },
+  });
+
+  if (!enrollment) {
+    return {
+      ok: false,
+      response: jsonError(
+        "You are not enrolled in this subject.",
+        403,
+        "ERR_NOT_ENROLLED"
+      ),
+    };
+  }
+
+  return {
+    ok: true,
+    data: { user: roleResult.data, assessment, subject, enrollment },
+  };
 }

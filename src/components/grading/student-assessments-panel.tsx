@@ -15,6 +15,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { useMemo, useState, type FormEvent } from "react";
+import Link from "next/link";
 import { OfflineBanner } from "@/components/pwa/offline-banner";
 import { useOnlineStatus } from "@/hooks/use-online-status";
 import { round2 } from "@/lib/grading/computeStanding";
@@ -61,6 +62,25 @@ export interface StudentAssessmentDto {
   isGroupMode?: boolean;
   groupSet?: { id: string; name: string } | null;
   myGroup?: StudentGroupDto | null;
+  isExamMode?: boolean;
+  examConfig?: {
+    id: string;
+    isPublished: boolean;
+    timingMode: "SYNCHRONIZED" | "FLEXIBLE_WINDOW";
+    durationMinutes: number;
+    opensAt: string | null;
+    closesAt: string | null;
+    maxAttempts: number;
+    resultsReleasedAt: string | null;
+    questionCount: number;
+    myAttemptSummary?: {
+      attemptCount: number;
+      activeAttemptId: string | null;
+      activeExpiresAt: string | null;
+      latestStatus: "IN_PROGRESS" | "SUBMITTED" | "GRADED" | null;
+      releasedScore: number | null;
+    };
+  } | null;
   mySubmission?: StudentSubmissionDto | null;
   pendingBoost?: {
     count: number;
@@ -678,6 +698,55 @@ export function StudentAssessmentsPanel({
                     )}
                   </div>
                 </div>
+
+                {item.isExamMode && item.examConfig && (
+                  <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-3 flex flex-wrap items-center justify-between gap-3">
+                    <div className="space-y-0.5 text-xs">
+                      <p className="font-semibold text-indigo-950">
+                        Online Exam • {item.examConfig.durationMinutes} min •{" "}
+                        {item.examConfig.questionCount} questions
+                      </p>
+                      <p className="text-[11px] text-indigo-800">
+                        Attempts:{" "}
+                        {item.examConfig.myAttemptSummary?.attemptCount ?? 0} /{" "}
+                        {item.examConfig.maxAttempts}
+                        {item.examConfig.closesAt
+                          ? ` • Closes ${new Date(
+                              item.examConfig.closesAt
+                            ).toLocaleString()}`
+                          : ""}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {!isArchived &&
+                        item.examConfig.isPublished &&
+                        (item.examConfig.myAttemptSummary?.activeAttemptId ||
+                          ((item.examConfig.myAttemptSummary?.attemptCount ?? 0) <
+                            item.examConfig.maxAttempts &&
+                            (!item.examConfig.closesAt ||
+                              Date.now() <
+                                new Date(item.examConfig.closesAt).getTime()))) && (
+                          <Link
+                            href={`/subjects/${subjectId}/exams/${item.id}/take`}
+                            className="inline-flex items-center justify-center rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+                          >
+                            {item.examConfig.myAttemptSummary?.activeAttemptId
+                              ? "Resume Exam"
+                              : "Take Exam"}
+                          </Link>
+                        )}
+                      {(item.examConfig.myAttemptSummary?.attemptCount ?? 0) >
+                        0 && (
+                        <Link
+                          href={`/subjects/${subjectId}/exams/${item.id}/result`}
+                          className="inline-flex items-center justify-center rounded-xl border border-indigo-200 bg-white px-3 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"
+                        >
+                          View Result
+                        </Link>
+                      )}
+                    </div>
+                  </div>
+                )}
 
                 {item.submissionEnabled && (
                   <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">

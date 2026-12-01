@@ -57,6 +57,14 @@ export const groupPatchSchema = z.discriminatedUnion("action", [
     enrollmentId: z.string().uuid("Invalid student enrollment ID."),
     targetGroupId: z.string().uuid("Invalid target group ID.").nullable(),
   }),
+  z.object({
+    action: z.literal("move_members"),
+    enrollmentIds: z
+      .array(z.string().uuid("Invalid student enrollment ID."))
+      .min(1, "Select at least one student.")
+      .max(500, "Cannot move more than 500 students at once."),
+    targetGroupId: z.string().uuid("Invalid target group ID.").nullable(),
+  }),
 ]);
 
 export const autoAssignGroupsSchema = z

@@ -48,6 +48,17 @@ interface TeacherAssessmentDto {
     name: string;
     groupCount?: number;
   } | null;
+  isExamMode?: boolean;
+  examConfig?: {
+    id: string;
+    isPublished: boolean;
+    timingMode: string;
+    durationMinutes: number;
+    questionCount: number;
+    inProgressCount: number;
+    submittedCount: number;
+    gradedCount: number;
+  } | null;
   hasRecordedWork?: boolean;
   scoreSummary?: {
     gradedCount: number;
@@ -114,6 +125,7 @@ export function TeacherAssessmentsPanel({
   const [requirePublicLink, setRequirePublicLink] = useState(true);
   const [isGroupMode, setIsGroupMode] = useState(false);
   const [groupSetId, setGroupSetId] = useState("");
+  const [isExamMode, setIsExamMode] = useState(false);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [initializingCategories, setInitializingCategories] = useState(false);
@@ -357,15 +369,16 @@ export function TeacherAssessmentsPanel({
           assessmentDate: assessmentDate
             ? new Date(`${assessmentDate}T00:00:00.000Z`).toISOString()
             : null,
-          submissionEnabled,
+          submissionEnabled: isExamMode ? false : submissionEnabled,
           dueAt:
-            submissionEnabled && dueAtInput
+            !isExamMode && submissionEnabled && dueAtInput
               ? new Date(dueAtInput).toISOString()
               : null,
           allowLateSubmissions,
           requirePublicLink,
-          isGroupMode,
-          groupSetId: isGroupMode ? groupSetId || null : null,
+          isGroupMode: isExamMode ? false : isGroupMode,
+          groupSetId: !isExamMode && isGroupMode ? groupSetId || null : null,
+          isExamMode,
         }),
       });
       const data = (await res.json()) as {
@@ -384,6 +397,7 @@ export function TeacherAssessmentsPanel({
       setAllowLateSubmissions(true);
       setRequirePublicLink(true);
       setIsGroupMode(false);
+      setIsExamMode(false);
       setShowCreateForm(false);
       setHighlightedAssessmentId(data.assessment.id);
       await Promise.all([
@@ -643,14 +657,40 @@ export function TeacherAssessmentsPanel({
                 />
               </div>
 
+              <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-3 space-y-1.5">
+                <label className="flex items-center gap-2 text-xs font-semibold text-indigo-950 cursor-pointer">
+                  <input
+                    id="assessment-exam-mode"
+                    type="checkbox"
+                    checked={isExamMode}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setIsExamMode(next);
+                      if (next) {
+                        setSubmissionEnabled(false);
+                        setIsGroupMode(false);
+                      }
+                    }}
+                    className="h-3.5 w-3.5 rounded border-indigo-300 text-indigo-600"
+                  />
+                  <span>Examination Mode (online timed test with MCQ, Blanks, Identification &amp; Essay)</span>
+                </label>
+                {isExamMode && (
+                  <p className="text-[11px] text-indigo-800 pl-5">
+                    Max Score will automatically sync with your exam questions. Drive submissions and Group Mode are disabled for exams.
+                  </p>
+                )}
+              </div>
+
               <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2.5">
                 <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer">
                   <input
                     id="assessment-submission-enabled"
                     type="checkbox"
+                    disabled={isExamMode}
                     checked={submissionEnabled}
                     onChange={(e) => setSubmissionEnabled(e.target.checked)}
-                    className="h-3.5 w-3.5 rounded border-slate-300 text-indigo-600"
+                    className="h-3.5 w-3.5 rounded border-slate-300 text-indigo-600 disabled:opacity-50"
                   />
                   <span>Allow Google Drive link submissions</span>
                 </label>
@@ -714,9 +754,10 @@ export function TeacherAssessmentsPanel({
                   <input
                     id="assessment-group-mode"
                     type="checkbox"
+                    disabled={isExamMode}
                     checked={isGroupMode}
                     onChange={(e) => setIsGroupMode(e.target.checked)}
-                    className="h-3.5 w-3.5 rounded border-slate-300 text-indigo-600"
+                    className="h-3.5 w-3.5 rounded border-slate-300 text-indigo-600 disabled:opacity-50"
                   />
                   <span>Group Activity (students submit &amp; get graded by group)</span>
                 </label>
@@ -1001,6 +1042,19 @@ export function TeacherAssessmentsPanel({
                                 {a.groupSet?.name ? ` • ${a.groupSet.name}` : ""}
                               </span>
                             )}
+                            {a.isExamMode && a.examConfig && (
+                              <span
+                                className={cn(
+                                  "rounded-full border px-2 py-0.5 text-[10px] font-semibold",
+                                  a.examConfig.isPublished
+                                    ? "bg-emerald-50 border-emerald-200 text-emerald-700"
+                                    : "bg-amber-50 border-amber-200 text-amber-800"
+                                )}
+                              >
+                                Exam • {a.examConfig.isPublished ? "Published" : "Draft"} •{" "}
+                                {a.examConfig.questionCount} Qs ({a.examConfig.durationMinutes}m)
+                              </span>
+                            )}
                           </div>
                           <p className="text-xs text-slate-500">
                             {a.category.name}
@@ -1048,7 +1102,29 @@ export function TeacherAssessmentsPanel({
                             </p>
                           )}
                         </div>
-                        <div className="flex items-center gap-2 pt-2 border-t border-slate-100 sm:border-0 sm:pt-0 sm:gap-1.5 sm:shrink-0">
+                        <div className="flex items-center flex-wrap gap-2 pt-2 border-t border-slate-100 sm:border-0 sm:pt-0 sm:gap-1.5 sm:shrink-0">
+                          {a.isExamMode && (
+                            <>
+                              <Link
+                                href={`/subjects/${subjectId}/exams/${a.id}/builder`}
+                                className="inline-flex items-center justify-center rounded-xl border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                              >
+                                Exam Builder
+                              </Link>
+                              <Link
+                                href={`/subjects/${subjectId}/exams/${a.id}/monitor`}
+                                className="inline-flex items-center justify-center rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                              >
+                                Monitor
+                              </Link>
+                              <Link
+                                href={`/subjects/${subjectId}/exams/${a.id}/grade`}
+                                className="inline-flex items-center justify-center rounded-xl border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100"
+                              >
+                                Grade Exam
+                              </Link>
+                            </>
+                          )}
                           <Link
                             href={`/subjects/${subjectId}/assessments/${a.id}`}
                             aria-label={`Grade ${a.isGroupMode ? "groups" : "students"} for ${a.title}`}

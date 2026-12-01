@@ -224,6 +224,7 @@ model Subject {
   gradeScaleRules    GradeScaleRule[]
   groupSets          GroupSet[]
   notifications      Notification[]
+  examConfigs        ExamConfig[]
 
   @@index([teacherId, isArchived])
   @@index([termId])
@@ -285,6 +286,7 @@ model SubjectEnrollment {
   assessmentSubmissions AssessmentSubmission[]
   groupMemberships      StudentGroupMembership[]
   submittedGroupWork    GroupAssessmentSubmission[]
+  examAttempts          ExamAttempt[]
 
   @@unique([subjectId, studentId])
   @@index([studentId])
@@ -496,6 +498,7 @@ model Assessment {
   groupSubmissions  GroupAssessmentSubmission[]
   groupScores       GroupAssessmentScore[]
   redemptionTargets RedemptionRequest[]
+  examConfig        ExamConfig?
 
   @@index([subjectId, categoryId])
   @@index([subjectId, assessmentDate])
@@ -664,6 +667,8 @@ enum NotificationType {
   STUDENT_JOINED
   CO_TEACHER_ADDED
   MATERIAL_POSTED
+  EXAM_PUBLISHED
+  EXAM_RESULTS_RELEASED
 }
 
 model PushSubscription {
@@ -697,4 +702,144 @@ model Notification {
 
   @@index([userId, isRead])
   @@index([userId, createdAt])
+}
+
+enum ExamTimingMode {
+  SYNCHRONIZED
+  FLEXIBLE_WINDOW
+}
+
+enum ExamUnlockMode {
+  NONE
+  PIN
+}
+
+enum ExamLayoutMode {
+  ALL_AT_ONCE
+  ONE_BY_ONE
+}
+
+enum ExamScorePolicy {
+  HIGHEST
+  LATEST
+}
+
+enum ExamQuestionType {
+  MCQ_SINGLE
+  MCQ_MULTI
+  TRUE_FALSE
+  FILL_BLANK
+  IDENTIFICATION
+  ESSAY
+}
+
+enum ExamAttemptStatus {
+  IN_PROGRESS
+  SUBMITTED
+  GRADED
+}
+
+model ExamConfig {
+  id                  String          @id @default(uuid()) @db.Uuid
+  assessmentId        String          @unique @db.Uuid
+  subjectId           String          @db.Uuid
+  isPublished         Boolean         @default(false)
+  timingMode          ExamTimingMode  @default(FLEXIBLE_WINDOW)
+  durationMinutes     Int             @default(60)
+  opensAt             DateTime?
+  closesAt            DateTime?
+  maxAttempts         Int             @default(1)
+  scorePolicy         ExamScorePolicy @default(HIGHEST)
+  layoutMode          ExamLayoutMode  @default(ALL_AT_ONCE)
+  shuffleQuestions    Boolean         @default(true)
+  shuffleOptions      Boolean         @default(true)
+  unlockMode          ExamUnlockMode  @default(NONE)
+  unlockPinHash       String?
+  resultsReleasedAt   DateTime?
+  answerKeyReleased   Boolean         @default(false)
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
+
+  assessment Assessment     @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  subject    Subject        @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  questions  ExamQuestion[]
+  attempts   ExamAttempt[]
+
+  @@index([subjectId, isPublished])
+}
+
+model ExamQuestion {
+  id         String           @id @default(uuid()) @db.Uuid
+  examId     String           @db.Uuid
+  type       ExamQuestionType
+  prompt     String
+  points     Decimal          @default(1) @db.Decimal(6, 2)
+  sortOrder  Int              @default(0)
+  configJson Json
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+
+  exam      ExamConfig     @relation(fields: [examId], references: [id], onDelete: Cascade)
+  responses ExamResponse[]
+
+  @@index([examId, sortOrder])
+}
+
+model ExamAttempt {
+  id                  String            @id @default(uuid()) @db.Uuid
+  examId              String            @db.Uuid
+  enrollmentId        String            @db.Uuid
+  attemptNumber       Int               @default(1)
+  attemptToken        String            @unique
+  status              ExamAttemptStatus @default(IN_PROGRESS)
+  startedAt           DateTime          @default(now())
+  expiresAt           DateTime
+  extendedMinutes     Int               @default(0)
+  submittedAt         DateTime?
+  reopenedCount       Int               @default(0)
+  questionOrderJson   Json
+  optionOrdersJson    Json?
+  draftAnswersJson    Json              @default("{}")
+  autoScore           Decimal?          @db.Decimal(8, 2)
+  manualScore         Decimal?          @db.Decimal(8, 2)
+  totalScore          Decimal?          @db.Decimal(8, 2)
+  tabSwitchCount      Int               @default(0)
+  totalAwaySeconds    Int               @default(0)
+  pasteCount          Int               @default(0)
+  deviceAnomalyCount  Int               @default(0)
+  integrityEventsJson Json              @default("[]")
+  startIp             String?
+  lastIp              String?
+  startDeviceHash     String?
+  lastDeviceHash      String?
+  lastSyncedAt        DateTime?
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+
+  exam       ExamConfig        @relation(fields: [examId], references: [id], onDelete: Cascade)
+  enrollment SubjectEnrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  responses  ExamResponse[]
+
+  @@unique([examId, enrollmentId, attemptNumber])
+  @@index([examId, status])
+  @@index([enrollmentId])
+}
+
+model ExamResponse {
+  id                String   @id @default(uuid()) @db.Uuid
+  attemptId         String   @db.Uuid
+  questionId        String   @db.Uuid
+  answerJson        Json
+  autoPoints        Decimal? @db.Decimal(6, 2)
+  awardedPoints     Decimal? @db.Decimal(6, 2)
+  needsManualReview Boolean  @default(false)
+  teacherFeedback   String?
+  gradedAt          DateTime?
+  updatedAt         DateTime @updatedAt
+
+  attempt  ExamAttempt  @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  question ExamQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@unique([attemptId, questionId])
+  @@index([questionId, needsManualReview])
 }

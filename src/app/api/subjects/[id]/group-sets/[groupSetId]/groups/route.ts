@@ -217,17 +217,40 @@ export async function PATCH(
     return NextResponse.json({ group: renamed });
   }
 
-  const { enrollmentId, targetGroupId } = parsed.data;
-  const enrollment = await db.subjectEnrollment.findUnique({
-    where: { id: enrollmentId },
-    select: { id: true, subjectId: true },
-  });
-  if (!enrollment || enrollment.subjectId !== id) {
-    return jsonError(
-      "Student is not enrolled in this subject.",
-      404,
-      "ERR_NOT_ENROLLED"
-    );
+  const isBulkMove = parsed.data.action === "move_members";
+  const uniqueEnrollmentIds =
+    parsed.data.action === "move_members"
+      ? Array.from(new Set(parsed.data.enrollmentIds))
+      : [parsed.data.enrollmentId];
+  const targetGroupId = parsed.data.targetGroupId;
+
+  if (isBulkMove) {
+    const enrollments = await db.subjectEnrollment.findMany({
+      where: {
+        id: { in: uniqueEnrollmentIds },
+        subjectId: id,
+      },
+      select: { id: true },
+    });
+    if (enrollments.length !== uniqueEnrollmentIds.length) {
+      return jsonError(
+        "One or more students are not enrolled in this subject.",
+        404,
+        "ERR_NOT_ENROLLED"
+      );
+    }
+  } else {
+    const enrollment = await db.subjectEnrollment.findUnique({
+      where: { id: uniqueEnrollmentIds[0] },
+      select: { id: true, subjectId: true },
+    });
+    if (!enrollment || enrollment.subjectId !== id) {
+      return jsonError(
+        "Student is not enrolled in this subject.",
+        404,
+        "ERR_NOT_ENROLLED"
+      );
+    }
   }
 
   if (targetGroupId !== null) {
@@ -245,60 +268,141 @@ export async function PATCH(
   }
 
   await db.$transaction(async (tx) => {
-    const prevMembership = await tx.studentGroupMembership.findUnique({
-      where: {
-        groupSetId_enrollmentId: {
-          groupSetId,
-          enrollmentId,
-        },
-      },
-      select: { groupId: true },
-    });
-
-    if (targetGroupId === null) {
-      if (prevMembership) {
-        await tx.studentGroupMembership.delete({
-          where: {
-            groupSetId_enrollmentId: {
-              groupSetId,
-              enrollmentId,
-            },
-          },
-        });
-      }
-    } else {
-      await tx.studentGroupMembership.upsert({
+    if (!isBulkMove) {
+      const enrollmentId = uniqueEnrollmentIds[0]!;
+      const prevMembership = await tx.studentGroupMembership.findUnique({
         where: {
           groupSetId_enrollmentId: {
             groupSetId,
             enrollmentId,
           },
         },
-        update: { groupId: targetGroupId },
-        create: {
-          groupSetId,
-          groupId: targetGroupId,
-          enrollmentId,
-        },
+        select: { groupId: true },
       });
+
+      if (targetGroupId === null) {
+        if (prevMembership) {
+          await tx.studentGroupMembership.delete({
+            where: {
+              groupSetId_enrollmentId: {
+                groupSetId,
+                enrollmentId,
+              },
+            },
+          });
+        }
+      } else {
+        await tx.studentGroupMembership.upsert({
+          where: {
+            groupSetId_enrollmentId: {
+              groupSetId,
+              enrollmentId,
+            },
+          },
+          update: { groupId: targetGroupId },
+          create: {
+            groupSetId,
+            groupId: targetGroupId,
+            enrollmentId,
+          },
+        });
+      }
+
+      await recordAuditLog(
+        {
+          actorUserId: ctx.data.user.id,
+          subjectId: id,
+          action: "GROUP_MEMBERSHIP_UPDATED",
+          targetType: "GroupSet",
+          targetId: groupSetId,
+          beforeState: {
+            enrollmentId,
+            groupId: prevMembership?.groupId ?? null,
+          },
+          afterState: { enrollmentId, groupId: targetGroupId },
+          ipAddress,
+        },
+        tx
+      );
+      return;
+    }
+
+    const prevMemberships = await tx.studentGroupMembership.findMany({
+      where: {
+        groupSetId,
+        enrollmentId: { in: uniqueEnrollmentIds },
+      },
+      select: { enrollmentId: true, groupId: true },
+    });
+    const existingGroupByEnrollment = new Map(
+      prevMemberships.map((m) => [m.enrollmentId, m.groupId])
+    );
+
+    if (targetGroupId === null) {
+      if (prevMemberships.length > 0) {
+        await tx.studentGroupMembership.deleteMany({
+          where: {
+            groupSetId,
+            enrollmentId: { in: uniqueEnrollmentIds },
+          },
+        });
+      }
+    } else {
+      const toUpdateIds = prevMemberships
+        .filter((m) => m.groupId !== targetGroupId)
+        .map((m) => m.enrollmentId);
+      const toCreateIds = uniqueEnrollmentIds.filter(
+        (eid) => !existingGroupByEnrollment.has(eid)
+      );
+
+      if (toUpdateIds.length > 0) {
+        await tx.studentGroupMembership.updateMany({
+          where: {
+            groupSetId,
+            enrollmentId: { in: toUpdateIds },
+          },
+          data: { groupId: targetGroupId },
+        });
+      }
+      if (toCreateIds.length > 0) {
+        await tx.studentGroupMembership.createMany({
+          data: toCreateIds.map((enrollmentId) => ({
+            groupSetId,
+            groupId: targetGroupId,
+            enrollmentId,
+          })),
+        });
+      }
     }
 
     await recordAuditLog(
       {
         actorUserId: ctx.data.user.id,
         subjectId: id,
-        action: "GROUP_MEMBERSHIP_UPDATED",
+        action: "GROUP_MEMBERSHIPS_BULK_UPDATED",
         targetType: "GroupSet",
         targetId: groupSetId,
-        beforeState: { enrollmentId, groupId: prevMembership?.groupId ?? null },
-        afterState: { enrollmentId, groupId: targetGroupId },
+        beforeState: {
+          changes: uniqueEnrollmentIds.map((enrollmentId) => ({
+            enrollmentId,
+            groupId: existingGroupByEnrollment.get(enrollmentId) ?? null,
+          })),
+        },
+        afterState: {
+          enrollmentIds: uniqueEnrollmentIds,
+          targetGroupId,
+          movedCount: uniqueEnrollmentIds.length,
+        },
         ipAddress,
       },
       tx
     );
   });
 
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({
+    ok: true,
+    movedCount: uniqueEnrollmentIds.length,
+  });
 }
 
 export async function DELETE(

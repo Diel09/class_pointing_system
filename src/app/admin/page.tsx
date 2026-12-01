@@ -11,6 +11,7 @@ import {
   Eye,
   EyeOff,
   FileText,
+  KeyRound,
   RefreshCw,
   Search,
   Shield,
@@ -25,11 +26,16 @@ import {
   DeleteStudentModal,
   type DeleteStudentTarget,
 } from "@/components/admin/delete-student-modal";
+import {
+  ResetPasswordModal,
+  type ResetPasswordTarget,
+} from "@/components/admin/reset-password-modal";
 import { AppShell } from "@/components/layout/app-shell";
 import {
   DeleteSubjectModal,
   type DeleteSubjectTarget,
 } from "@/components/subjects/delete-subject-modal";
+import { generateTemporaryPassword } from "@/lib/auth/temporary-password";
 import { cn, formatSubjectDateRange } from "@/lib/utils";
 
 interface AdminSubjectRow {
@@ -111,21 +117,13 @@ interface AuditLogsResponse {
   };
 }
 
-function generateTemporaryPassword(length = 12): string {
-  const charset =
-    "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%";
-  const bytes = new Uint8Array(length);
-  crypto.getRandomValues(bytes);
-  return Array.from(bytes, (b) => charset[b % charset.length]).join("");
-}
-
 export default function AdminPage() {
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<
     "teachers" | "students" | "subjects" | "terms" | "audit"
   >("teachers");
 
-  // Student management & bulk delete state
+  // Student management, password reset & bulk delete state
   const [studentSearch, setStudentSearch] = useState("");
   const [selectedStudentIds, setSelectedStudentIds] = useState<Set<string>>(
     new Set()
@@ -133,6 +131,8 @@ export default function AdminPage() {
   const [deleteStudentTargets, setDeleteStudentTargets] = useState<
     DeleteStudentTarget[]
   >([]);
+  const [resetPasswordTarget, setResetPasswordTarget] =
+    useState<ResetPasswordTarget | null>(null);
 
   // Subject oversight & bulk delete state
   const [subjectSearch, setSubjectSearch] = useState("");
@@ -676,6 +676,22 @@ export default function AdminPage() {
                     </div>
 
                     <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setResetPasswordTarget({
+                            id: teacher.id,
+                            fullName: teacher.fullName,
+                            email: teacher.email,
+                            institutionalId: teacher.institutionalId,
+                            role: "TEACHER",
+                          })
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        <KeyRound className="h-3.5 w-3.5 text-indigo-600" />
+                        <span>Reset Password</span>
+                      </button>
                       {teacher.status !== "ACTIVE" && (
                         <button
                           type="button"
@@ -874,16 +890,35 @@ export default function AdminPage() {
                           </div>
                         </div>
 
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setDeleteStudentTargets([toStudentTarget(student)])
-                          }
-                          aria-label={`Delete ${student.fullName}`}
-                          className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100 shrink-0"
-                        >
-                          Delete
-                        </button>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setResetPasswordTarget({
+                                id: student.id,
+                                fullName: student.fullName,
+                                email: student.email,
+                                institutionalId: student.institutionalId,
+                                role: "STUDENT",
+                              })
+                            }
+                            aria-label={`Reset password for ${student.fullName}`}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                          >
+                            <KeyRound className="h-3 w-3 text-indigo-600" />
+                            <span>Reset Password</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDeleteStudentTargets([toStudentTarget(student)])
+                            }
+                            aria-label={`Delete ${student.fullName}`}
+                            className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                          >
+                            Delete
+                          </button>
+                        </div>
                       </div>
                     );
                   })}
@@ -1394,6 +1429,16 @@ export default function AdminPage() {
               queryKey: ["admin", "audit-logs"],
             }),
           ]);
+        }}
+      />
+
+      <ResetPasswordModal
+        target={resetPasswordTarget}
+        onClose={() => setResetPasswordTarget(null)}
+        onResetComplete={async () => {
+          await queryClient.invalidateQueries({
+            queryKey: ["admin", "audit-logs"],
+          });
         }}
       />
     </AppShell>

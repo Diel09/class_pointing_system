@@ -119,6 +119,25 @@ export async function PATCH(
   const ipAddress = getClientIp(request);
   const prev = owner.data.assessment;
 
+  const existingExam =
+    typeof db.examConfig?.findUnique === "function"
+      ? await db.examConfig.findUnique({
+          where: { assessmentId: id },
+          select: { id: true },
+        })
+      : null;
+
+  if (
+    existingExam &&
+    (parsed.data.submissionEnabled === true || parsed.data.isGroupMode === true)
+  ) {
+    return jsonError(
+      "Examination Mode assessments cannot enable Drive submissions or Group Mode.",
+      400,
+      "ERR_EXAM_MODE_CONFLICT"
+    );
+  }
+
   const nextIsGroupMode = parsed.data.isGroupMode ?? prev.isGroupMode;
   const nextGroupSetId = nextIsGroupMode
     ? parsed.data.groupSetId !== undefined

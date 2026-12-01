@@ -11,8 +11,13 @@ const groupSetFindFirstMock = vi.fn();
 const groupSetFindManyMock = vi.fn();
 const groupSetCreateMock = vi.fn();
 const groupSetDeleteMock = vi.fn();
+const studentGroupFindUniqueMock = vi.fn();
 const studentGroupFindManyMock = vi.fn();
 const studentGroupMembershipFindUniqueMock = vi.fn();
+const studentGroupMembershipFindManyMock = vi.fn();
+const studentGroupMembershipCreateManyMock = vi.fn();
+const studentGroupMembershipUpdateManyMock = vi.fn();
+const studentGroupMembershipDeleteManyMock = vi.fn();
 const assessmentFindUniqueMock = vi.fn();
 const assessmentCountMock = vi.fn();
 const assessmentScoreFindUniqueMock = vi.fn();
@@ -33,7 +38,12 @@ const verifyGoogleDriveLinkAccessMock = vi.fn();
 const txClient = {
   groupSet: { create: groupSetCreateMock, delete: groupSetDeleteMock },
   studentGroup: { create: vi.fn() },
-  studentGroupMembership: { createMany: vi.fn() },
+  studentGroupMembership: {
+    findMany: studentGroupMembershipFindManyMock,
+    createMany: studentGroupMembershipCreateManyMock,
+    updateMany: studentGroupMembershipUpdateManyMock,
+    deleteMany: studentGroupMembershipDeleteManyMock,
+  },
   subjectEnrollment: { findMany: subjectEnrollmentFindManyMock },
   groupAssessmentSubmission: {
     findUnique: groupAssessmentSubmissionFindUniqueMock,
@@ -79,7 +89,10 @@ vi.mock("@/lib/db", () => ({
       findFirst: groupSetFindFirstMock,
       findMany: groupSetFindManyMock,
     },
-    studentGroup: { findMany: studentGroupFindManyMock },
+    studentGroup: {
+      findUnique: studentGroupFindUniqueMock,
+      findMany: studentGroupFindManyMock,
+    },
     studentGroupMembership: {
       findUnique: studentGroupMembershipFindUniqueMock,
     },
@@ -479,5 +492,134 @@ describe("Group Mode APIs (Group Sets, Group Submissions, Group Grading)", () =>
         (txClient as { $executeRaw?: unknown }).$executeRaw = prevExecuteRaw;
       }
     }
+  });
+
+  it("bulk assigns, moves, and unassigns students via move_members PATCH action", async () => {
+    getCurrentUserMock.mockResolvedValue({
+      id: TEACHER_ID,
+      role: "TEACHER",
+      status: "ACTIVE",
+      fullName: "Prof. Cruz",
+      email: "prof@classpulse.local",
+    });
+    groupSetFindUniqueMock.mockResolvedValue({
+      id: GROUP_SET_ID,
+      subjectId: SUBJECT_ID,
+      name: "Lab Groups",
+    });
+
+    const { PATCH } = await import(
+      "@/app/api/subjects/[id]/group-sets/[groupSetId]/groups/route"
+    );
+
+    // 1. Bulk assign/move: ENROLL_1 is unassigned, ENROLL_2 moves from another group
+    subjectEnrollmentFindManyMock.mockResolvedValueOnce([
+      { id: ENROLL_1_ID },
+      { id: ENROLL_2_ID },
+    ]);
+    studentGroupFindUniqueMock.mockResolvedValueOnce({
+      id: GROUP_ID,
+      groupSetId: GROUP_SET_ID,
+    });
+    studentGroupMembershipFindManyMock.mockResolvedValueOnce([
+      {
+        enrollmentId: ENROLL_2_ID,
+        groupId: "99999999-9999-4999-8999-999999999999",
+      },
+    ]);
+
+    const moveRes = await PATCH(
+      new Request("http://localhost/api/subjects/x/group-sets/y/groups", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "move_members",
+          enrollmentIds: [ENROLL_1_ID, ENROLL_2_ID, ENROLL_1_ID],
+          targetGroupId: GROUP_ID,
+        }),
+      }),
+      { params: Promise.resolve({ id: SUBJECT_ID, groupSetId: GROUP_SET_ID }) }
+    );
+
+    expect(moveRes.status).toBe(200);
+    const moveJson = (await moveRes.json()) as {
+      ok: boolean;
+      movedCount?: number;
+    };
+    expect(moveJson.ok).toBe(true);
+    expect(moveJson.movedCount).toBe(2);
+    expect(studentGroupMembershipUpdateManyMock).toHaveBeenCalledWith({
+      where: {
+        groupSetId: GROUP_SET_ID,
+        enrollmentId: { in: [ENROLL_2_ID] },
+      },
+      data: { groupId: GROUP_ID },
+    });
+    expect(studentGroupMembershipCreateManyMock).toHaveBeenCalledWith({
+      data: [
+        {
+          groupSetId: GROUP_SET_ID,
+          groupId: GROUP_ID,
+          enrollmentId: ENROLL_1_ID,
+        },
+      ],
+    });
+    expect(auditLogCreateMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          action: "GROUP_MEMBERSHIPS_BULK_UPDATED",
+        }),
+      })
+    );
+
+    // 2. Bulk unassign
+    subjectEnrollmentFindManyMock.mockResolvedValueOnce([
+      { id: ENROLL_1_ID },
+      { id: ENROLL_2_ID },
+    ]);
+    studentGroupMembershipFindManyMock.mockResolvedValueOnce([
+      { enrollmentId: ENROLL_1_ID, groupId: GROUP_ID },
+      { enrollmentId: ENROLL_2_ID, groupId: GROUP_ID },
+    ]);
+
+    const unassignRes = await PATCH(
+      new Request("http://localhost/api/subjects/x/group-sets/y/groups", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "move_members",
+          enrollmentIds: [ENROLL_1_ID, ENROLL_2_ID],
+          targetGroupId: null,
+        }),
+      }),
+      { params: Promise.resolve({ id: SUBJECT_ID, groupSetId: GROUP_SET_ID }) }
+    );
+
+    expect(unassignRes.status).toBe(200);
+    expect(studentGroupMembershipDeleteManyMock).toHaveBeenCalledWith({
+      where: {
+        groupSetId: GROUP_SET_ID,
+        enrollmentId: { in: [ENROLL_1_ID, ENROLL_2_ID] },
+      },
+    });
+
+    // 3. Rejects if an enrollment does not belong to the subject
+    subjectEnrollmentFindManyMock.mockResolvedValueOnce([{ id: ENROLL_1_ID }]);
+    const notEnrolledRes = await PATCH(
+      new Request("http://localhost/api/subjects/x/group-sets/y/groups", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "move_members",
+          enrollmentIds: [ENROLL_1_ID, ENROLL_2_ID],
+          targetGroupId: GROUP_ID,
+        }),
+      }),
+      { params: Promise.resolve({ id: SUBJECT_ID, groupSetId: GROUP_SET_ID }) }
+    );
+
+    expect(notEnrolledRes.status).toBe(404);
+    const errJson = (await notEnrolledRes.json()) as { code?: string };
+    expect(errJson.code).toBe("ERR_NOT_ENROLLED");
   });
 });

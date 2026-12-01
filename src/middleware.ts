@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { SESSION_COOKIE_NAME, verifySessionToken } from "@/lib/auth/token";
 
-const PROTECTED_PREFIXES = ["/dashboard", "/subjects", "/join", "/admin"];
+const PROTECTED_PREFIXES = ["/dashboard", "/subjects", "/join", "/admin", "/profile"];
 
 export async function middleware(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
@@ -37,5 +37,11 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/dashboard/:path*", "/subjects/:path*", "/join/:path*", "/admin/:path*"],
+  matcher: [
+    "/dashboard/:path*",
+    "/subjects/:path*",
+    "/join/:path*",
+    "/admin/:path*",
+    "/profile/:path*",
+  ],
 };

@@ -339,8 +339,17 @@ export const createAssessmentSchema = z
     requirePublicLink: z.boolean().optional().default(true),
     isGroupMode: z.boolean().optional().default(false),
     groupSetId: z.string().uuid("Select a valid group set.").optional().nullable(),
+    isExamMode: z.boolean().optional().default(false),
   })
   .superRefine((val, ctx) => {
+    if (val.isExamMode && (val.isGroupMode || val.submissionEnabled)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["isExamMode"],
+        message:
+          "Examination Mode assessments cannot use Group Mode or Google Drive submissions.",
+      });
+    }
     if (val.isGroupMode && !val.groupSetId) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,

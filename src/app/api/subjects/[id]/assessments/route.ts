@@ -351,6 +351,174 @@ export async function GET(
     }
   }
 
+  const examConfigsByAssessment = new Map<
+    string,
+    {
+      id: string;
+      isPublished: boolean;
+      timingMode: "SYNCHRONIZED" | "FLEXIBLE_WINDOW";
+      durationMinutes: number;
+      opensAt: Date | null;
+      closesAt: Date | null;
+      maxAttempts: number;
+      scorePolicy: "HIGHEST" | "LATEST";
+      layoutMode: "ALL_AT_ONCE" | "ONE_BY_ONE";
+      unlockMode: "NONE" | "PIN";
+      resultsReleasedAt: Date | null;
+      answerKeyReleased: boolean;
+      questionCount: number;
+      inProgressCount: number;
+      submittedCount: number;
+      gradedCount: number;
+      myAttemptSummary?: {
+        attemptCount: number;
+        activeAttemptId: string | null;
+        activeExpiresAt: Date | null;
+        latestStatus: "IN_PROGRESS" | "SUBMITTED" | "GRADED" | null;
+        releasedScore: number | null;
+      };
+    }
+  >();
+
+  if (
+    assessmentIds.length > 0 &&
+    typeof db.examConfig?.findMany === "function"
+  ) {
+    const configs = await db.examConfig.findMany({
+      where: { assessmentId: { in: assessmentIds } },
+      select: {
+        id: true,
+        assessmentId: true,
+        isPublished: true,
+        timingMode: true,
+        durationMinutes: true,
+        opensAt: true,
+        closesAt: true,
+        maxAttempts: true,
+        scorePolicy: true,
+        layoutMode: true,
+        unlockMode: true,
+        resultsReleasedAt: true,
+        answerKeyReleased: true,
+        _count: { select: { questions: true } },
+      },
+    });
+
+    const examIds = configs.map((c) => c.id);
+    const studentAttemptsByExam = new Map<
+      string,
+      {
+        id: string;
+        status: "IN_PROGRESS" | "SUBMITTED" | "GRADED";
+        expiresAt: Date;
+        totalScore: unknown;
+        attemptNumber: number;
+      }[]
+    >();
+    const teacherCountsByExam = new Map<
+      string,
+      { inProgress: number; submitted: number; graded: number }
+    >();
+
+    if (
+      examIds.length > 0 &&
+      typeof db.examAttempt?.findMany === "function"
+    ) {
+      if (user.role === "STUDENT" && enrollment) {
+        const myAttempts = await db.examAttempt.findMany({
+          where: {
+            examId: { in: examIds },
+            enrollmentId: enrollment.id,
+          },
+          orderBy: [{ attemptNumber: "desc" }],
+          select: {
+            id: true,
+            examId: true,
+            status: true,
+            expiresAt: true,
+            totalScore: true,
+            attemptNumber: true,
+          },
+        });
+        for (const att of myAttempts) {
+          const list = studentAttemptsByExam.get(att.examId) ?? [];
+          list.push(att);
+          studentAttemptsByExam.set(att.examId, list);
+        }
+      } else if (user.role !== "STUDENT") {
+        const allAttempts = await db.examAttempt.findMany({
+          where: { examId: { in: examIds } },
+          select: { examId: true, status: true },
+        });
+        for (const att of allAttempts) {
+          const prev = teacherCountsByExam.get(att.examId) ?? {
+            inProgress: 0,
+            submitted: 0,
+            graded: 0,
+          };
+          if (att.status === "IN_PROGRESS") prev.inProgress += 1;
+          else if (att.status === "SUBMITTED") prev.submitted += 1;
+          else if (att.status === "GRADED") prev.graded += 1;
+          teacherCountsByExam.set(att.examId, prev);
+        }
+      }
+    }
+
+    for (const cfg of configs) {
+      const counts = teacherCountsByExam.get(cfg.id) ?? {
+        inProgress: 0,
+        submitted: 0,
+        graded: 0,
+      };
+      const myAtts = studentAttemptsByExam.get(cfg.id) ?? [];
+      const active = myAtts.find((a) => a.status === "IN_PROGRESS") ?? null;
+      const latest = myAtts[0] ?? null;
+
+      let releasedScore: number | null = null;
+      if (cfg.resultsReleasedAt) {
+        const graded = myAtts.filter(
+          (a) => a.status === "GRADED" && a.totalScore !== null
+        );
+        if (graded.length > 0) {
+          releasedScore =
+            cfg.scorePolicy === "HIGHEST"
+              ? Math.max(...graded.map((a) => Number(a.totalScore)))
+              : Number(graded[0]!.totalScore);
+        }
+      }
+
+      examConfigsByAssessment.set(cfg.assessmentId, {
+        id: cfg.id,
+        isPublished: cfg.isPublished,
+        timingMode: cfg.timingMode,
+        durationMinutes: cfg.durationMinutes,
+        opensAt: cfg.opensAt,
+        closesAt: cfg.closesAt,
+        maxAttempts: cfg.maxAttempts,
+        scorePolicy: cfg.scorePolicy,
+        layoutMode: cfg.layoutMode,
+        unlockMode: cfg.unlockMode,
+        resultsReleasedAt: cfg.resultsReleasedAt,
+        answerKeyReleased: cfg.answerKeyReleased,
+        questionCount: cfg._count.questions,
+        inProgressCount: counts.inProgress,
+        submittedCount: counts.submitted,
+        gradedCount: counts.graded,
+        ...(user.role === "STUDENT"
+          ? {
+              myAttemptSummary: {
+                attemptCount: myAtts.length,
+                activeAttemptId: active?.id ?? null,
+                activeExpiresAt: active?.expiresAt ?? null,
+                latestStatus: latest?.status ?? null,
+                releasedScore,
+              },
+            }
+          : {}),
+      });
+    }
+  }
+
   return NextResponse.json({
     assessments: assessments.map((a) => {
       const maxScore = Number(a.maxScore);
@@ -416,6 +584,8 @@ export async function GET(
           maxScore,
           assessmentDate: a.assessmentDate,
           ...submissionConfig,
+          isExamMode: examConfigsByAssessment.has(a.id),
+          examConfig: examConfigsByAssessment.get(a.id) ?? null,
           createdAt: a.createdAt,
           myGroup:
             isGroupMode && groupSetId
@@ -458,9 +628,17 @@ export async function GET(
         totalSubmitted: 0,
         lateCount: 0,
       };
+      const examSummary = examConfigsByAssessment.get(a.id) ?? null;
       const hasRecordedWork =
         gradedCount + missingCount + excusedCount > 0 ||
-        subSummary.totalSubmitted > 0;
+        subSummary.totalSubmitted > 0 ||
+        Boolean(
+          examSummary &&
+            examSummary.inProgressCount +
+              examSummary.submittedCount +
+              examSummary.gradedCount >
+              0
+        );
 
       return {
         id: a.id,
@@ -472,6 +650,8 @@ export async function GET(
         maxScore,
         assessmentDate: a.assessmentDate,
         ...submissionConfig,
+        isExamMode: Boolean(examSummary),
+        examConfig: examSummary,
         hasRecordedWork,
         createdAt: a.createdAt,
         scoreSummary: {
@@ -544,7 +724,8 @@ export async function POST(
     );
   }
 
-  const isGroupMode = Boolean(parsed.data.isGroupMode);
+  const isExamMode = Boolean(parsed.data.isExamMode);
+  const isGroupMode = isExamMode ? false : Boolean(parsed.data.isGroupMode);
   const groupSetId = isGroupMode ? parsed.data.groupSetId ?? null : null;
 
   if (isGroupMode) {
@@ -570,7 +751,8 @@ export async function POST(
 
   const ipAddress = getClientIp(request);
 
-  const created = await db.$transaction(async (tx) => {
+  const { assessment: created, createdExamConfig } = await db.$transaction(
+    async (tx) => {
     const assessment = await tx.assessment.create({
       data: {
         subjectId: id,
@@ -581,7 +763,9 @@ export async function POST(
         assessmentDate: parsed.data.assessmentDate
           ? new Date(parsed.data.assessmentDate)
           : null,
-        submissionEnabled: parsed.data.submissionEnabled ?? false,
+        submissionEnabled: isExamMode
+          ? false
+          : parsed.data.submissionEnabled ?? false,
         dueAt: parsed.data.dueAt ? new Date(parsed.data.dueAt) : null,
         allowLateSubmissions: parsed.data.allowLateSubmissions ?? true,
         requirePublicLink: parsed.data.requirePublicLink ?? true,
@@ -610,6 +794,27 @@ export async function POST(
       },
     });
 
+    let createdExamConfig: { id: string; isPublished: boolean } | null = null;
+    if (isExamMode && typeof tx.examConfig?.create === "function") {
+      const cfg = await tx.examConfig.create({
+        data: {
+          assessmentId: assessment.id,
+          subjectId: id,
+          isPublished: false,
+          timingMode: "FLEXIBLE_WINDOW",
+          durationMinutes: 60,
+          maxAttempts: 1,
+          scorePolicy: "HIGHEST",
+          layoutMode: "ALL_AT_ONCE",
+          shuffleQuestions: true,
+          shuffleOptions: true,
+          unlockMode: "NONE",
+        },
+        select: { id: true, isPublished: true },
+      });
+      createdExamConfig = cfg;
+    }
+
     await recordAuditLog(
       {
         actorUserId: owner.data.user.id,
@@ -624,13 +829,14 @@ export async function POST(
           submissionEnabled: Boolean(assessment.submissionEnabled),
           isGroupMode,
           groupSetId,
+          isExamMode,
         },
         ipAddress,
       },
       tx
     );
 
-    return assessment;
+    return { assessment, createdExamConfig };
   });
 
   const enrollments =
@@ -641,7 +847,7 @@ export async function POST(
         })
       : [];
 
-  if (enrollments.length > 0) {
+  if (enrollments.length > 0 && !isExamMode) {
     await dispatchNotifications(
       enrollments.map((enr) => ({
         userId: enr.studentId,
@@ -677,6 +883,8 @@ export async function POST(
         groupSet:
           (created as { groupSet?: { id: string; name: string } | null })
             .groupSet ?? null,
+        isExamMode,
+        examConfig: createdExamConfig,
         createdAt: created.createdAt,
       },
     },

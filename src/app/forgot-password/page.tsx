@@ -1,47 +1,8 @@
-"use client";
-
-import { KeyRound } from "lucide-react";
+import { KeyRound, ShieldAlert } from "lucide-react";
 import Link from "next/link";
-import { useState, type FormEvent } from "react";
 import { AppShell } from "@/components/layout/app-shell";
 
 export default function ForgotPasswordPage() {
-  const [email, setEmail] = useState("");
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setError(null);
-    setStatusMessage(null);
-    setSubmitting(true);
-
-    try {
-      const response = await fetch("/api/auth/password-reset/request", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email }),
-      });
-      const data = (await response.json()) as {
-        message?: string;
-        error?: string;
-      };
-      if (!response.ok) {
-        setError(data.error ?? "Unable to submit password reset request.");
-        return;
-      }
-      setStatusMessage(
-        data.message ??
-          "If an active account matches that email, reset instructions were generated."
-      );
-    } catch {
-      setError("Network error while requesting password reset.");
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
   return (
     <AppShell>
       <div className="max-w-md mx-auto">
@@ -51,64 +12,36 @@ export default function ForgotPasswordPage() {
               <KeyRound className="h-5 w-5" />
             </div>
             <h2 className="text-xl font-bold text-slate-900">
-              Reset Password
+              Forgot Password?
             </h2>
             <p className="text-xs text-slate-500">
-              Enter your account email to generate a single-use reset token.
+              Password resets are handled directly by your system administrator.
             </p>
           </div>
 
-          {error && (
-            <div
-              role="alert"
-              className="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs text-rose-700"
-            >
-              {error}
+          <div className="rounded-xl bg-amber-50 border border-amber-200 p-4 text-xs text-amber-950 space-y-2">
+            <div className="flex items-center gap-2 font-semibold text-amber-900">
+              <ShieldAlert className="h-4 w-4 shrink-0" />
+              <span>Email password reset is not enabled</span>
             </div>
-          )}
+            <p className="leading-relaxed">
+              Please contact your administrator (or instructor for assistance)
+              with your full name, email address, or institutional ID to request
+              a new temporary password.
+            </p>
+            <p className="leading-relaxed">
+              Once you sign in with your temporary password, you can set a new
+              personal password anytime from your{" "}
+              <span className="font-semibold">Profile</span> page.
+            </p>
+          </div>
 
-          {statusMessage && (
-            <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs text-emerald-700">
-              {statusMessage}
-            </div>
-          )}
-
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div className="space-y-1.5">
-              <label
-                htmlFor="email"
-                className="block text-xs font-semibold text-slate-700"
-              >
-                Account Email
-              </label>
-              <input
-                id="email"
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@university.edu"
-                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60 transition-colors"
-            >
-              {submitting ? "Requesting..." : "Request Password Reset"}
-            </button>
-          </form>
-
-          <p className="text-center text-xs text-slate-500">
-            <Link
-              href="/login"
-              className="font-semibold text-indigo-600 hover:text-indigo-700"
-            >
-              Back to Sign In
-            </Link>
-          </p>
+          <Link
+            href="/login"
+            className="block w-full text-center rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 transition-colors"
+          >
+            Back to Sign In
+          </Link>
         </div>
       </div>
     </AppShell>

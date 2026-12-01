@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-const institutionalIdSchema = z
+export const institutionalIdSchema = z
   .string()
   .trim()
   .min(3, "Institutional ID must be at least 3 characters.")
@@ -9,6 +9,11 @@ const institutionalIdSchema = z
     /^[A-Za-z0-9._-]+$/,
     "Institutional ID may only contain letters, numbers, dots, underscores, or hyphens."
   );
+
+export const passwordSchema = z
+  .string()
+  .min(8, "Password must be at least 8 characters.")
+  .max(128, "Password must be at most 128 characters.");
 
 export const registerSchema = z.object({
   fullName: z
@@ -100,4 +105,8 @@ export const bulkDeleteStudentsSchema = z.object({
     .array(z.string().uuid("Invalid student ID."))
     .min(1, "Select at least one student to delete.")
     .max(200, "You can delete at most 200 students at once."),
+});
+
+export const adminResetPasswordSchema = z.object({
+  newPassword: passwordSchema,
 });

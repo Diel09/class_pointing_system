@@ -7,6 +7,7 @@ import {
   LogOut,
   PlusCircle,
   Shield,
+  User,
   UserCheck,
 } from "lucide-react";
 import Link from "next/link";
@@ -37,15 +38,20 @@ function getNavItems(role?: CurrentUserDto["role"]): NavItem[] {
     return [
       { label: "Classes", href: "/dashboard", icon: BookOpen },
       { label: "Admin", href: "/admin", icon: Shield },
+      { label: "Profile", href: "/profile", icon: User },
     ];
   }
   if (role === "TEACHER") {
-    return [{ label: "My Subjects", href: "/dashboard", icon: BookOpen }];
+    return [
+      { label: "My Subjects", href: "/dashboard", icon: BookOpen },
+      { label: "Profile", href: "/profile", icon: User },
+    ];
   }
   if (role === "STUDENT") {
     return [
       { label: "Classes", href: "/dashboard", icon: BookOpen },
       { label: "Join Class", href: "/join", icon: PlusCircle },
+      { label: "Profile", href: "/profile", icon: User },
     ];
   }
   return [
@@ -134,7 +140,10 @@ export function AppShell({ children, initialUser }: AppShellProps) {
         <div className="p-4 border-t border-slate-200">
           {user ? (
             <div className="rounded-xl bg-slate-50 p-3 border border-slate-200/80 space-y-2">
-              <div>
+              <Link
+                href="/profile"
+                className="block rounded-lg -m-1 p-1 hover:bg-slate-100/80 transition-colors"
+              >
                 <p className="text-xs font-semibold text-slate-800 truncate">
                   {user.fullName}
                 </p>
@@ -142,7 +151,7 @@ export function AppShell({ children, initialUser }: AppShellProps) {
                   {user.role}
                   {user.institutionalId ? ` • ${user.institutionalId}` : ""}
                 </p>
-              </div>
+              </Link>
               <button
                 type="button"
                 onClick={handleLogout}
@@ -183,9 +192,14 @@ export function AppShell({ children, initialUser }: AppShellProps) {
             {user ? (
               <>
                 <NotificationBell />
-                <span className="inline-flex items-center rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-medium text-indigo-700 border border-indigo-200">
-                  {user.role}
-                </span>
+                <Link
+                  href="/profile"
+                  title="Open Profile"
+                  className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-medium text-indigo-700 border border-indigo-200 hover:bg-indigo-100 transition-colors"
+                >
+                  <User className="h-3 w-3" />
+                  <span>{user.role}</span>
+                </Link>
                 <button
                   type="button"
                   onClick={handleLogout}

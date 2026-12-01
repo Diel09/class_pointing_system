@@ -46,6 +46,38 @@ describe("Group Mode validations and helpers", () => {
 
     expect(
       groupPatchSchema.safeParse({
+        action: "move_members",
+        enrollmentIds: [ENROLL_ID, "55555555-5555-4555-8555-555555555555"],
+        targetGroupId: GROUP_ID,
+      }).success
+    ).toBe(true);
+
+    expect(
+      groupPatchSchema.safeParse({
+        action: "move_members",
+        enrollmentIds: [ENROLL_ID],
+        targetGroupId: null,
+      }).success
+    ).toBe(true);
+
+    expect(
+      groupPatchSchema.safeParse({
+        action: "move_members",
+        enrollmentIds: [],
+        targetGroupId: GROUP_ID,
+      }).success
+    ).toBe(false);
+
+    expect(
+      groupPatchSchema.safeParse({
+        action: "move_members",
+        enrollmentIds: ["not-a-uuid"],
+        targetGroupId: GROUP_ID,
+      }).success
+    ).toBe(false);
+
+    expect(
+      groupPatchSchema.safeParse({
         action: "rename",
         groupId: GROUP_ID,
         name: "Team Alpha",
