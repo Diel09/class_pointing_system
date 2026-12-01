@@ -15,6 +15,7 @@ const subjectEnrollmentUpdateMock = vi.fn();
 const attendanceSessionFindUniqueMock = vi.fn();
 const attendanceSessionFindFirstMock = vi.fn();
 const attendanceSessionCreateMock = vi.fn();
+const attendanceSessionUpdateMock = vi.fn();
 const attendanceSessionUpdateManyMock = vi.fn();
 const attendanceRecordFindUniqueMock = vi.fn();
 const attendanceRecordFindFirstMock = vi.fn();
@@ -31,6 +32,7 @@ const txClient = {
   $queryRaw: queryRawMock,
   attendanceSession: {
     create: attendanceSessionCreateMock,
+    update: attendanceSessionUpdateMock,
     updateMany: attendanceSessionUpdateManyMock,
     findUnique: attendanceSessionFindUniqueMock,
   },
@@ -515,5 +517,274 @@ describe("Phase 2 Attendance RBAC, Anti-Proxy Device Lock & Manual Override", ()
       ],
       skipDuplicates: true,
     });
+  });
+
+  it("allows teacher to start a session with geofencing disabled without GPS coordinates", async () => {
+    getCurrentUserMock.mockResolvedValue({
+      id: "teacher-1",
+      email: "t1@classpulse.local",
+      institutionalId: "EMP-1",
+      fullName: "Teacher One",
+      role: "TEACHER",
+      status: "ACTIVE",
+      sessionVersion: 1,
+    });
+
+    subjectFindUniqueMock.mockResolvedValue({
+      id: SUBJECT_ID,
+      teacherId: "teacher-1",
+      isArchived: false,
+      pointsEnabled: true,
+      geofenceEnabled: true,
+    });
+    attendanceSessionFindFirstMock.mockResolvedValue(null);
+    attendanceSessionCreateMock.mockImplementation(
+      async ({ data }: { data: Record<string, unknown> }) => ({
+        id: SESSION_ID,
+        ...data,
+        closedAt: null,
+      })
+    );
+
+    const { POST: startSession } = await import(
+      "@/app/api/subjects/[id]/sessions/route"
+    );
+    const res = await startSession(
+      new Request(`http://localhost/api/subjects/${SUBJECT_ID}/sessions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          geofenceEnabled: false,
+          presentWindowMinutes: 15,
+          lateWindowMinutes: 30,
+          presentPoints: 10,
+          latePoints: 5,
+        }),
+      }),
+      { params: Promise.resolve({ id: SUBJECT_ID }) }
+    );
+
+    expect(res.status).toBe(201);
+    const json = (await res.json()) as {
+      session: {
+        geofenceEnabled: boolean;
+        teacherLat: number | null;
+        teacherLng: number | null;
+      };
+    };
+    expect(json.session.geofenceEnabled).toBe(false);
+    expect(json.session.teacherLat).toBeNull();
+    expect(json.session.teacherLng).toBeNull();
+
+    // When subject default geofenceEnabled is false and omitted in payload, session defaults to false.
+    subjectFindUniqueMock.mockResolvedValue({
+      id: SUBJECT_ID,
+      teacherId: "teacher-1",
+      isArchived: false,
+      pointsEnabled: true,
+      geofenceEnabled: false,
+    });
+    const defaultOffRes = await startSession(
+      new Request(`http://localhost/api/subjects/${SUBJECT_ID}/sessions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      }),
+      { params: Promise.resolve({ id: SUBJECT_ID }) }
+    );
+    expect(defaultOffRes.status).toBe(201);
+    const defaultOffJson = (await defaultOffRes.json()) as {
+      session: { geofenceEnabled: boolean };
+    };
+    expect(defaultOffJson.session.geofenceEnabled).toBe(false);
+
+    // Explicitly enabling geofencing without GPS coordinates returns 400.
+    const missingGpsRes = await startSession(
+      new Request(`http://localhost/api/subjects/${SUBJECT_ID}/sessions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ geofenceEnabled: true }),
+      }),
+      { params: Promise.resolve({ id: SUBJECT_ID }) }
+    );
+    expect(missingGpsRes.status).toBe(400);
+  });
+
+  it("allows student QR check-in without GPS when geofencing is disabled and requires GPS when enabled", async () => {
+    getCurrentUserMock.mockResolvedValue({
+      id: "student-1",
+      email: "s1@classpulse.local",
+      institutionalId: "2026-0001",
+      fullName: "Student One",
+      role: "STUDENT",
+      status: "ACTIVE",
+      sessionVersion: 1,
+    });
+
+    const disabledSession = buildOpenSession({
+      geofenceEnabled: false,
+      teacherLat: null,
+      teacherLng: null,
+      teacherAccuracyM: null,
+    });
+    attendanceSessionFindUniqueMock.mockResolvedValue(disabledSession);
+    subjectEnrollmentFindUniqueMock.mockResolvedValue({
+      id: ENROLL_1_ID,
+      subjectId: SUBJECT_ID,
+      studentId: "student-1",
+      availableBalance: 0,
+      escrowedBalance: 0,
+    });
+    queryRawMock.mockResolvedValue([
+      { id: ENROLL_1_ID, availableBalance: 0, escrowedBalance: 0 },
+    ]);
+    attendanceRecordFindUniqueMock.mockResolvedValue(null);
+    attendanceRecordFindFirstMock.mockResolvedValue(null);
+    attendanceRecordCreateMock.mockResolvedValue({
+      id: "rec-no-geo",
+      sessionId: SESSION_ID,
+      enrollmentId: ENROLL_1_ID,
+      status: "PRESENT",
+      checkInMethod: "QR_SCAN",
+      distanceMeters: null,
+      pointsAwarded: 10,
+      recordedAt: new Date(),
+    });
+
+    const bucket = getTimeBucket(Date.now(), disabledSession.qrRotationSeconds);
+    const qrPayload = signAttendanceQrToken(SESSION_ID, qrSecret, bucket);
+
+    const { POST: checkIn } = await import(
+      "@/app/api/attendance/check-in/route"
+    );
+    const res = await checkIn(
+      new Request("http://localhost/api/attendance/check-in", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ qrPayload }),
+      })
+    );
+
+    expect(res.status).toBe(201);
+    const json = (await res.json()) as {
+      record: { status: string; distanceMeters: number | null };
+      pointsAwarded: number;
+    };
+    expect(json.record.status).toBe("PRESENT");
+    expect(json.record.distanceMeters).toBeNull();
+    expect(json.pointsAwarded).toBe(10);
+    expect(attendanceRecordCreateMock).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        studentLat: null,
+        studentLng: null,
+        studentAccuracyM: null,
+        distanceMeters: null,
+      }),
+    });
+
+    // When geofencing IS enabled, missing GPS coordinates are rejected with 400 ERR_GPS_REQUIRED.
+    attendanceSessionFindUniqueMock.mockResolvedValue(
+      buildOpenSession({ geofenceEnabled: true })
+    );
+    const missingGpsCheckIn = await checkIn(
+      new Request("http://localhost/api/attendance/check-in", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ qrPayload }),
+      })
+    );
+    expect(missingGpsCheckIn.status).toBe(400);
+    const errJson = (await missingGpsCheckIn.json()) as { code: string };
+    expect(errJson.code).toBe("ERR_GPS_REQUIRED");
+  });
+
+  it("allows teacher to disable and re-enable geofencing on an open session", async () => {
+    getCurrentUserMock.mockResolvedValue({
+      id: "teacher-1",
+      email: "t1@classpulse.local",
+      institutionalId: "EMP-1",
+      fullName: "Teacher One",
+      role: "TEACHER",
+      status: "ACTIVE",
+      sessionVersion: 1,
+    });
+
+    const openSession = buildOpenSession({ geofenceEnabled: true });
+    attendanceSessionFindUniqueMock.mockResolvedValue(openSession);
+    attendanceSessionUpdateMock.mockResolvedValue({
+      ...openSession,
+      geofenceEnabled: false,
+    });
+
+    const { PATCH: updateGeofence } = await import(
+      "@/app/api/sessions/[id]/geofence/route"
+    );
+    const disableRes = await updateGeofence(
+      new Request(`http://localhost/api/sessions/${SESSION_ID}/geofence`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ geofenceEnabled: false }),
+      }),
+      { params: Promise.resolve({ id: SESSION_ID }) }
+    );
+
+    expect(disableRes.status).toBe(200);
+    const disableJson = (await disableRes.json()) as {
+      session: { geofenceEnabled: boolean };
+    };
+    expect(disableJson.session.geofenceEnabled).toBe(false);
+    expect(auditLogCreateMock).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        action: "ATTENDANCE_GEOFENCE_UPDATED",
+        targetId: SESSION_ID,
+      }),
+    });
+
+    // Enabling geofencing on a session with no existing GPS anchor requires coordinates.
+    const noCoordsSession = buildOpenSession({
+      geofenceEnabled: false,
+      teacherLat: null,
+      teacherLng: null,
+      teacherAccuracyM: null,
+    });
+    attendanceSessionFindUniqueMock.mockResolvedValue(noCoordsSession);
+
+    const missingCoordsRes = await updateGeofence(
+      new Request(`http://localhost/api/sessions/${SESSION_ID}/geofence`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ geofenceEnabled: true }),
+      }),
+      { params: Promise.resolve({ id: SESSION_ID }) }
+    );
+    expect(missingCoordsRes.status).toBe(400);
+
+    // Providing GPS coordinates enables geofencing cleanly.
+    attendanceSessionUpdateMock.mockResolvedValue({
+      ...noCoordsSession,
+      geofenceEnabled: true,
+      teacherLat: 14.5995,
+      teacherLng: 120.9842,
+      teacherAccuracyM: 8,
+    });
+    const enableRes = await updateGeofence(
+      new Request(`http://localhost/api/sessions/${SESSION_ID}/geofence`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          geofenceEnabled: true,
+          teacherLat: 14.5995,
+          teacherLng: 120.9842,
+          teacherAccuracyM: 8,
+        }),
+      }),
+      { params: Promise.resolve({ id: SESSION_ID }) }
+    );
+    expect(enableRes.status).toBe(200);
+    const enableJson = (await enableRes.json()) as {
+      session: { geofenceEnabled: boolean; teacherLat: number | null };
+    };
+    expect(enableJson.session.geofenceEnabled).toBe(true);
+    expect(enableJson.session.teacherLat).toBe(14.5995);
   });
 });

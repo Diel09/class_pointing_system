@@ -8,6 +8,7 @@ import {
   LocateFixed,
   Lock,
   MapPin,
+  MapPinOff,
   Maximize2,
   QrCode,
   RefreshCw,
@@ -41,6 +42,7 @@ interface LiveSessionResponse {
   session: {
     id: string;
     status: "OPEN" | "CLOSED";
+    geofenceEnabled: boolean;
     radiusMeters: number;
     qrRotationSeconds: number;
     startedAt: string;
@@ -49,9 +51,9 @@ interface LiveSessionResponse {
     closedAt: string | null;
     presentPoints: number;
     latePoints: number;
-    teacherLat: number;
-    teacherLng: number;
-    teacherAccuracyM: number;
+    teacherLat: number | null;
+    teacherLng: number | null;
+    teacherAccuracyM: number | null;
   };
   qr: {
     payload: string;
@@ -104,6 +106,7 @@ export default function TeacherLiveAttendancePage() {
   const [countdownSec, setCountdownSec] = useState<number>(0);
 
   const [refreshingGps, setRefreshingGps] = useState(false);
+  const [togglingGeofence, setTogglingGeofence] = useState(false);
   const [gpsFeedback, setGpsFeedback] = useState<string | null>(null);
   const [gpsError, setGpsError] = useState<string | null>(null);
 
@@ -274,6 +277,68 @@ export default function TeacherLiveAttendancePage() {
     }
   }
 
+  async function handleToggleGeofence(nextEnabled: boolean) {
+    setGpsError(null);
+    setGpsFeedback(null);
+    setTogglingGeofence(true);
+
+    try {
+      let coords:
+        | { teacherLat: number; teacherLng: number; teacherAccuracyM: number }
+        | undefined;
+
+      if (
+        nextEnabled &&
+        (data?.session.teacherLat == null ||
+          data?.session.teacherLng == null ||
+          data?.session.teacherAccuracyM == null)
+      ) {
+        const pos = await captureCurrentPosition();
+        coords = {
+          teacherLat: pos.lat,
+          teacherLng: pos.lng,
+          teacherAccuracyM: pos.accuracy,
+        };
+      }
+
+      const res = await fetch(`/api/sessions/${sessionId}/geofence`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          geofenceEnabled: nextEnabled,
+          ...(coords ?? {}),
+        }),
+      });
+      const payload = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        setGpsError(payload.error ?? "Failed to update geofencing setting.");
+        return;
+      }
+
+      setGpsFeedback(
+        nextEnabled
+          ? "Geofencing enabled for this attendance session."
+          : "Geofencing disabled — students can check in via QR without GPS."
+      );
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: ["session-live", sessionId],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["subject-sessions", subjectId],
+        }),
+      ]);
+    } catch (err) {
+      setGpsError(
+        err instanceof GeoCaptureError
+          ? err.message
+          : "Unable to capture GPS position to enable geofencing."
+      );
+    } finally {
+      setTogglingGeofence(false);
+    }
+  }
+
   async function handleCloseSession() {
     setClosing(true);
     try {
@@ -440,17 +505,48 @@ export default function TeacherLiveAttendancePage() {
 
               {data.session.status === "OPEN" && (
                 <div className="flex items-center gap-2 flex-wrap">
-                  <button
-                    type="button"
-                    onClick={handleRefreshAnchor}
-                    disabled={refreshingGps}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
-                  >
-                    <LocateFixed className="h-3.5 w-3.5 text-indigo-600" />
-                    <span>
-                      {refreshingGps ? "Refreshing GPS..." : "Refresh GPS Anchor"}
-                    </span>
-                  </button>
+                  {data.session.geofenceEnabled !== false ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleRefreshAnchor}
+                        disabled={refreshingGps || togglingGeofence}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                      >
+                        <LocateFixed className="h-3.5 w-3.5 text-indigo-600" />
+                        <span>
+                          {refreshingGps
+                            ? "Refreshing GPS..."
+                            : "Refresh GPS Anchor"}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleGeofence(false)}
+                        disabled={togglingGeofence || refreshingGps}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                      >
+                        <MapPinOff className="h-3.5 w-3.5 text-amber-600" />
+                        <span>
+                          {togglingGeofence
+                            ? "Updating..."
+                            : "Disable Geofencing"}
+                        </span>
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleGeofence(true)}
+                      disabled={togglingGeofence}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                    >
+                      <MapPin className="h-3.5 w-3.5 text-indigo-600" />
+                      <span>
+                        {togglingGeofence ? "Enabling..." : "Enable Geofencing"}
+                      </span>
+                    </button>
+                  )}
 
                   {!confirmClose ? (
                     <button
@@ -597,21 +693,44 @@ export default function TeacherLiveAttendancePage() {
                   </div>
                 )}
 
-                <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 space-y-1 text-xs text-slate-600">
-                  <div className="flex items-center gap-1.5 font-semibold text-slate-800">
-                    <MapPin className="h-3.5 w-3.5 text-indigo-600" />
-                    <span>Geofence Anchor</span>
+                {data.session.geofenceEnabled !== false ? (
+                  <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 space-y-1 text-xs text-slate-600">
+                    <div className="flex items-center gap-1.5 font-semibold text-slate-800">
+                      <MapPin className="h-3.5 w-3.5 text-indigo-600" />
+                      <span>Geofence Anchor</span>
+                    </div>
+                    <p>
+                      Radius:{" "}
+                      <span className="font-semibold">
+                        {data.session.radiusMeters}m
+                      </span>{" "}
+                      (+ up to 25m student GPS tolerance)
+                    </p>
+                    {data.session.teacherLat != null &&
+                    data.session.teacherLng != null ? (
+                      <p className="font-mono text-[11px] text-slate-500">
+                        {data.session.teacherLat.toFixed(5)},{" "}
+                        {data.session.teacherLng.toFixed(5)} (±
+                        {Math.round(data.session.teacherAccuracyM ?? 0)}m)
+                      </p>
+                    ) : (
+                      <p className="text-[11px] text-amber-700">
+                        No GPS coordinates captured yet. Click Refresh GPS Anchor.
+                      </p>
+                    )}
                   </div>
-                  <p>
-                    Radius: <span className="font-semibold">{data.session.radiusMeters}m</span>{" "}
-                    (+ up to 25m student GPS tolerance)
-                  </p>
-                  <p className="font-mono text-[11px] text-slate-500">
-                    {data.session.teacherLat.toFixed(5)},{" "}
-                    {data.session.teacherLng.toFixed(5)} (±
-                    {Math.round(data.session.teacherAccuracyM)}m)
-                  </p>
-                </div>
+                ) : (
+                  <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 space-y-1 text-xs text-slate-600">
+                    <div className="flex items-center gap-1.5 font-semibold text-slate-800">
+                      <MapPinOff className="h-3.5 w-3.5 text-amber-600" />
+                      <span>Geofencing Disabled</span>
+                    </div>
+                    <p className="text-[11px] text-slate-500">
+                      Students can check in by scanning the rotating QR code
+                      without GPS proximity verification.
+                    </p>
+                  </div>
+                )}
               </section>
 
               {/* Live Attendance Roster & Manual Override */}

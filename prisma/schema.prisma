@@ -195,6 +195,7 @@ model Subject {
   inviteCode              String   @unique
   isArchived              Boolean  @default(false)
   pointsEnabled           Boolean  @default(true)
+  geofenceEnabled         Boolean  @default(true)
   allowNegativeBalance    Boolean  @default(false)
   allowP2pTransfers       Boolean  @default(true)
   p2pMaxPerTransfer       Int?
@@ -317,9 +318,10 @@ model AttendanceSession {
   subjectId         String                  @db.Uuid
   teacherId         String                  @db.Uuid
   status            AttendanceSessionStatus @default(OPEN)
-  teacherLat        Decimal                 @db.Decimal(9, 6)
-  teacherLng        Decimal                 @db.Decimal(9, 6)
-  teacherAccuracyM  Float
+  geofenceEnabled   Boolean                 @default(true)
+  teacherLat        Decimal?                @db.Decimal(9, 6)
+  teacherLng        Decimal?                @db.Decimal(9, 6)
+  teacherAccuracyM  Float?
   radiusMeters      Int                     @default(50)
   qrSecret          String
   qrRotationSeconds Int                     @default(12)

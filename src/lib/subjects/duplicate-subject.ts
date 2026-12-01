@@ -105,6 +105,7 @@ export async function duplicateSubjectInTransaction(
       inviteCode,
       isArchived: false,
       pointsEnabled: source.pointsEnabled,
+      geofenceEnabled: source.geofenceEnabled,
       allowNegativeBalance: source.allowNegativeBalance,
       allowP2pTransfers: source.allowP2pTransfers,
       p2pMaxPerTransfer: source.p2pMaxPerTransfer,

@@ -60,8 +60,10 @@ export async function PATCH(
         targetType: "AttendanceSession",
         targetId: session.id,
         beforeState: {
-          teacherLat: Number(session.teacherLat),
-          teacherLng: Number(session.teacherLng),
+          teacherLat:
+            session.teacherLat !== null ? Number(session.teacherLat) : null,
+          teacherLng:
+            session.teacherLng !== null ? Number(session.teacherLng) : null,
           teacherAccuracyM: session.teacherAccuracyM,
         },
         afterState: {

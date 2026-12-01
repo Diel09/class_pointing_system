@@ -171,10 +171,23 @@ describe("subject validation helpers", () => {
 
     const updateToggle = updateSubjectSchema.safeParse({
       pointsEnabled: false,
+      geofenceEnabled: false,
     });
     expect(updateToggle.success).toBe(true);
     if (updateToggle.success) {
       expect(updateToggle.data.pointsEnabled).toBe(false);
+      expect(updateToggle.data.geofenceEnabled).toBe(false);
+    }
+
+    const createGeofenceDisabled = createSubjectSchema.safeParse({
+      code: "CS 103",
+      title: "Online Seminar",
+      section: "BSCS-1C",
+      geofenceEnabled: false,
+    });
+    expect(createGeofenceDisabled.success).toBe(true);
+    if (createGeofenceDisabled.success) {
+      expect(createGeofenceDisabled.data.geofenceEnabled).toBe(false);
     }
   });
 });

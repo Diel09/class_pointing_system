@@ -25,6 +25,7 @@ export default function SubjectAttendancePage() {
               subjectId={subjectId}
               isArchived={subject.isArchived}
               pointsEnabled={subject.pointsEnabled !== false}
+              defaultGeofenceEnabled={subject.geofenceEnabled !== false}
             />
           )}
         </>

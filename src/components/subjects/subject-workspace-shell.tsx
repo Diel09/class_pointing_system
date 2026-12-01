@@ -50,6 +50,7 @@ export interface SubjectDetailDto {
   endDate: string | null;
   isArchived: boolean;
   pointsEnabled: boolean;
+  geofenceEnabled?: boolean;
   allowNegativeBalance: boolean;
   allowP2pTransfers: boolean;
   p2pMaxPerTransfer: number | null;
@@ -352,6 +353,7 @@ export function SubjectWorkspaceShell({
               startDate: subjectData.subject.startDate,
               endDate: subjectData.subject.endDate,
               pointsEnabled: subjectData.subject.pointsEnabled !== false,
+              geofenceEnabled: subjectData.subject.geofenceEnabled !== false,
             }}
             open={showEditModal}
             onClose={() => setShowEditModal(false)}

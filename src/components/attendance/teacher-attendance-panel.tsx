@@ -6,13 +6,14 @@ import {
   Clock,
   LocateFixed,
   MapPin,
+  MapPinOff,
   Maximize2,
   QrCode,
   Radio,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import {
   captureCurrentPosition,
   GeoCaptureError,
@@ -23,6 +24,7 @@ import { AttendanceStatusBadge } from "./status-badge";
 interface SessionSummary {
   id: string;
   status: "OPEN" | "CLOSED";
+  geofenceEnabled: boolean;
   radiusMeters: number;
   qrRotationSeconds: number;
   startedAt: string;
@@ -43,12 +45,14 @@ interface TeacherAttendancePanelProps {
   subjectId: string;
   isArchived: boolean;
   pointsEnabled?: boolean;
+  defaultGeofenceEnabled?: boolean;
 }
 
 export function TeacherAttendancePanel({
   subjectId,
   isArchived,
   pointsEnabled = true,
+  defaultGeofenceEnabled = true,
 }: TeacherAttendancePanelProps) {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -57,7 +61,14 @@ export function TeacherAttendancePanel({
   const [geoLoading, setGeoLoading] = useState(false);
   const [geoError, setGeoError] = useState<string | null>(null);
 
+  const [geofenceEnabled, setGeofenceEnabled] = useState(
+    defaultGeofenceEnabled
+  );
   const [radiusMeters, setRadiusMeters] = useState(50);
+
+  useEffect(() => {
+    setGeofenceEnabled(defaultGeofenceEnabled);
+  }, [defaultGeofenceEnabled]);
   const [presentWindowMinutes, setPresentWindowMinutes] = useState(15);
   const [lateWindowMinutes, setLateWindowMinutes] = useState(30);
   const [presentPoints, setPresentPoints] = useState(10);
@@ -108,7 +119,7 @@ export function TeacherAttendancePanel({
     setSubmitError(null);
 
     let activeGeo = geo;
-    if (!activeGeo) {
+    if (geofenceEnabled && !activeGeo) {
       setGeoError(null);
       setGeoLoading(true);
       try {
@@ -118,7 +129,7 @@ export function TeacherAttendancePanel({
         setGeoError(
           err instanceof GeoCaptureError
             ? err.message
-            : "Location capture is required to start an attendance session."
+            : "Location capture is required to start a geofenced attendance session."
         );
         setGeoLoading(false);
         return;
@@ -133,9 +144,14 @@ export function TeacherAttendancePanel({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          teacherLat: activeGeo.lat,
-          teacherLng: activeGeo.lng,
-          teacherAccuracyM: activeGeo.accuracy,
+          geofenceEnabled,
+          ...(geofenceEnabled && activeGeo
+            ? {
+                teacherLat: activeGeo.lat,
+                teacherLng: activeGeo.lng,
+                teacherAccuracyM: activeGeo.accuracy,
+              }
+            : {}),
           radiusMeters,
           presentWindowMinutes,
           lateWindowMinutes,
@@ -198,7 +214,9 @@ export function TeacherAttendancePanel({
               </span>
             </div>
             <p className="text-xs text-emerald-800">
-              Radius: {openSession.radiusMeters}m{" "}
+              {openSession.geofenceEnabled !== false
+                ? `Radius: ${openSession.radiusMeters}m `
+                : "Geofencing Off "}
               {pointsEnabled
                 ? `• Present: ${openSession.presentPoints} pts • Late: ${openSession.latePoints} pts `
                 : ""}
@@ -241,28 +259,64 @@ export function TeacherAttendancePanel({
                 Start New Attendance Session
               </p>
               <p className="text-[11px] text-slate-500">
-                Captures your current device GPS only as the classroom geofence
-                anchor.
+                {geofenceEnabled
+                  ? "Captures your current device GPS only as the classroom geofence anchor."
+                  : "Geofencing is disabled — students only need to scan the live rotating QR code."}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={handleCaptureGps}
-              disabled={geoLoading}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-60"
-            >
-              <LocateFixed className="h-3.5 w-3.5 text-indigo-600" />
-              <span>
-                {geoLoading
-                  ? "Capturing GPS..."
-                  : geo
-                  ? "Refresh GPS Anchor"
-                  : "Capture GPS Anchor"}
-              </span>
-            </button>
+            {geofenceEnabled && (
+              <button
+                type="button"
+                onClick={handleCaptureGps}
+                disabled={geoLoading}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-60"
+              >
+                <LocateFixed className="h-3.5 w-3.5 text-indigo-600" />
+                <span>
+                  {geoLoading
+                    ? "Capturing GPS..."
+                    : geo
+                    ? "Refresh GPS Anchor"
+                    : "Capture GPS Anchor"}
+                </span>
+              </button>
+            )}
           </div>
 
-          {geo && (
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5">
+            <div className="flex items-start gap-2.5">
+              {geofenceEnabled ? (
+                <MapPin className="h-4 w-4 text-indigo-600 mt-0.5 shrink-0" />
+              ) : (
+                <MapPinOff className="h-4 w-4 text-slate-400 mt-0.5 shrink-0" />
+              )}
+              <div>
+                <label
+                  htmlFor="att-geofence-enabled"
+                  className="block text-xs font-semibold text-slate-800 cursor-pointer"
+                >
+                  Enable GPS Geofencing
+                </label>
+                <p className="text-[11px] text-slate-500">
+                  {geofenceEnabled
+                    ? "Students must be within the classroom radius to check in."
+                    : "No GPS check will be required for students to check in."}
+                </p>
+              </div>
+            </div>
+            <input
+              id="att-geofence-enabled"
+              type="checkbox"
+              checked={geofenceEnabled}
+              onChange={(e) => {
+                setGeofenceEnabled(e.target.checked);
+                setGeoError(null);
+              }}
+              className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer shrink-0"
+            />
+          </div>
+
+          {geofenceEnabled && geo && (
             <div className="rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs text-emerald-800 flex items-center gap-2 flex-wrap">
               <MapPin className="h-3.5 w-3.5 shrink-0" />
               <span>
@@ -272,7 +326,7 @@ export function TeacherAttendancePanel({
             </div>
           )}
 
-          {geoError && (
+          {geofenceEnabled && geoError && (
             <div
               role="alert"
               className="rounded-lg bg-rose-50 border border-rose-200 px-3 py-2 text-xs text-rose-700"
@@ -291,23 +345,34 @@ export function TeacherAttendancePanel({
           )}
 
           <div className="grid gap-3 sm:grid-cols-3">
-            <div className="space-y-1">
-              <label
-                htmlFor="att-radius"
-                className="block text-[11px] font-semibold text-slate-700"
-              >
-                Geofence Radius (m)
-              </label>
-              <input
-                id="att-radius"
-                type="number"
-                min={15}
-                max={500}
-                value={radiusMeters}
-                onChange={(e) => setRadiusMeters(Number(e.target.value))}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-sm focus:border-indigo-500 focus:outline-none"
-              />
-            </div>
+            {geofenceEnabled ? (
+              <div className="space-y-1">
+                <label
+                  htmlFor="att-radius"
+                  className="block text-[11px] font-semibold text-slate-700"
+                >
+                  Geofence Radius (m)
+                </label>
+                <input
+                  id="att-radius"
+                  type="number"
+                  min={15}
+                  max={500}
+                  value={radiusMeters}
+                  onChange={(e) => setRadiusMeters(Number(e.target.value))}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-sm focus:border-indigo-500 focus:outline-none"
+                />
+              </div>
+            ) : (
+              <div className="space-y-1">
+                <span className="block text-[11px] font-semibold text-slate-700">
+                  Geofencing
+                </span>
+                <div className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-500">
+                  Disabled (QR only)
+                </div>
+              </div>
+            )}
 
             <div className="space-y-1">
               <label
@@ -420,7 +485,7 @@ export function TeacherAttendancePanel({
               <span>
                 {submitting
                   ? "Starting Session..."
-                  : geo
+                  : !geofenceEnabled || geo
                   ? "Start Attendance Session"
                   : "Capture GPS & Start Session"}
               </span>
@@ -467,7 +532,10 @@ export function TeacherAttendancePanel({
                   <p className="text-[11px] text-slate-500 flex items-center gap-1.5">
                     <Clock className="h-3 w-3" />
                     <span>
-                      Radius {session.radiusMeters}m • P: {session.counts?.PRESENT ?? 0}, L:{" "}
+                      {session.geofenceEnabled !== false
+                        ? `Radius ${session.radiusMeters}m`
+                        : "Geofencing Off"}{" "}
+                      • P: {session.counts?.PRESENT ?? 0}, L:{" "}
                       {session.counts?.LATE ?? 0}, E: {session.counts?.EXCUSED ?? 0}, A:{" "}
                       {session.counts?.ABSENT ?? 0}
                     </span>

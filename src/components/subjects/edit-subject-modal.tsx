@@ -12,6 +12,7 @@ export interface EditableSubjectTarget {
   startDate: string | null;
   endDate: string | null;
   pointsEnabled: boolean;
+  geofenceEnabled: boolean;
 }
 
 interface EditSubjectModalProps {
@@ -36,6 +37,9 @@ export function EditSubjectModal({
   const [startDate, setStartDate] = useState(toDateInputValue(subject.startDate));
   const [endDate, setEndDate] = useState(toDateInputValue(subject.endDate));
   const [pointsEnabled, setPointsEnabled] = useState(subject.pointsEnabled);
+  const [geofenceEnabled, setGeofenceEnabled] = useState(
+    subject.geofenceEnabled
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -47,6 +51,7 @@ export function EditSubjectModal({
       setStartDate(toDateInputValue(subject.startDate));
       setEndDate(toDateInputValue(subject.endDate));
       setPointsEnabled(subject.pointsEnabled);
+      setGeofenceEnabled(subject.geofenceEnabled);
       setError(null);
     }
   }, [open, subject]);
@@ -76,6 +81,7 @@ export function EditSubjectModal({
           startDate: startDate || null,
           endDate: endDate || null,
           pointsEnabled,
+          geofenceEnabled,
         }),
       });
       const data = (await res.json().catch(() => ({}))) as { error?: string };
@@ -231,6 +237,27 @@ export function EditSubjectModal({
               type="checkbox"
               checked={pointsEnabled}
               onChange={(e) => setPointsEnabled(e.target.checked)}
+              className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer shrink-0"
+            />
+          </div>
+
+          <div className="sm:col-span-2 flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5">
+            <div>
+              <label
+                htmlFor="edit-sub-geofence-enabled"
+                className="block text-xs font-semibold text-slate-800"
+              >
+                Enable Attendance Geofencing
+              </label>
+              <p className="text-[11px] text-slate-500">
+                Require GPS proximity verification by default when starting new attendance sessions.
+              </p>
+            </div>
+            <input
+              id="edit-sub-geofence-enabled"
+              type="checkbox"
+              checked={geofenceEnabled}
+              onChange={(e) => setGeofenceEnabled(e.target.checked)}
               className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer shrink-0"
             />
           </div>

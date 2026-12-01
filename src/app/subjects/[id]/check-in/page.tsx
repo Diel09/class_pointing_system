@@ -1,6 +1,6 @@
 "use client";
 
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   LocateFixed,
   MapPin,
+  MapPinOff,
   RefreshCw,
 } from "lucide-react";
 import Link from "next/link";
@@ -32,13 +33,21 @@ interface CheckInSuccess {
   record: {
     id: string;
     status: "PRESENT" | "LATE";
-    distanceMeters: number;
+    distanceMeters: number | null;
     pointsAwarded: number;
   };
   availableBalance: number;
   pointsAwarded: number;
   pointsEnabled?: boolean;
   mirrorToken?: string;
+}
+
+interface SubjectSessionsResponse {
+  sessions: {
+    id: string;
+    status: "OPEN" | "CLOSED";
+    geofenceEnabled?: boolean;
+  }[];
 }
 
 export default function StudentCheckInPage() {
@@ -59,6 +68,28 @@ export default function StudentCheckInPage() {
     code?: string;
   } | null>(null);
   const [success, setSuccess] = useState<CheckInSuccess | null>(null);
+
+  const { data: sessionsData, isFetched: sessionsFetched } =
+    useQuery<SubjectSessionsResponse>({
+      queryKey: ["subject-sessions", subjectId],
+      queryFn: async () => {
+        const res = await fetch(`/api/subjects/${subjectId}/sessions`, {
+          credentials: "same-origin",
+        });
+        if (!res.ok) {
+          throw new Error("Unable to load attendance session status.");
+        }
+        return (await res.json()) as SubjectSessionsResponse;
+      },
+      refetchInterval: 10_000,
+      enabled: Boolean(subjectId),
+    });
+
+  const openSession =
+    sessionsData?.sessions.find((s) => s.status === "OPEN") ?? null;
+  const geofenceRequired = openSession
+    ? openSession.geofenceEnabled !== false
+    : true;
 
   const scannerRef = useRef<{
     stop: () => Promise<void>;
@@ -93,7 +124,11 @@ export default function StudentCheckInPage() {
   }, []);
 
   useEffect(() => {
+    if (!sessionsFetched || !geofenceRequired) return;
     void refreshGeo();
+  }, [sessionsFetched, geofenceRequired, refreshGeo]);
+
+  useEffect(() => {
     return () => {
       if (scannerRef.current) {
         void scannerRef.current
@@ -104,7 +139,7 @@ export default function StudentCheckInPage() {
           });
       }
     };
-  }, [refreshGeo]);
+  }, []);
 
   async function stopScanner() {
     if (scannerRef.current) {
@@ -131,18 +166,37 @@ export default function StudentCheckInPage() {
     setSubmitting(true);
 
     try {
-      let activeGeo = geoRef.current;
-      const isStale =
-        !activeGeo || Date.now() - activeGeo.capturedAt > 30_000;
-      if (!activeGeo || isStale || activeGeo.accuracy > 100) {
-        activeGeo = await refreshGeo();
-      }
-      if (!activeGeo) {
-        setSubmitError({
-          message:
-            "GPS coordinates are required before submitting attendance. Enable location permissions and retry.",
+      let requiresGeofence = geofenceRequired;
+      try {
+        const sessionRes = await fetch(`/api/subjects/${subjectId}/sessions`, {
+          credentials: "same-origin",
         });
-        return;
+        if (sessionRes.ok) {
+          const latest = (await sessionRes.json()) as SubjectSessionsResponse;
+          const latestOpen =
+            latest.sessions.find((s) => s.status === "OPEN") ?? null;
+          if (latestOpen) {
+            requiresGeofence = latestOpen.geofenceEnabled !== false;
+          }
+        }
+      } catch {
+        // Fall back to cached geofenceRequired if refresh fails.
+      }
+
+      let activeGeo = geoRef.current;
+      if (requiresGeofence) {
+        const isStale =
+          !activeGeo || Date.now() - activeGeo.capturedAt > 30_000;
+        if (!activeGeo || isStale || activeGeo.accuracy > 100) {
+          activeGeo = await refreshGeo();
+        }
+        if (!activeGeo) {
+          setSubmitError({
+            message:
+              "GPS coordinates are required before submitting attendance. Enable location permissions and retry.",
+          });
+          return;
+        }
       }
 
       const mirrorToken = await getIndexedDbDeviceToken();
@@ -152,9 +206,13 @@ export default function StudentCheckInPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           qrPayload,
-          studentLat: activeGeo.lat,
-          studentLng: activeGeo.lng,
-          studentAccuracyM: activeGeo.accuracy,
+          ...(requiresGeofence && activeGeo
+            ? {
+                studentLat: activeGeo.lat,
+                studentLng: activeGeo.lng,
+                studentAccuracyM: activeGeo.accuracy,
+              }
+            : {}),
           mirrorToken,
         }),
       });
@@ -242,8 +300,9 @@ export default function StudentCheckInPage() {
               Scan Attendance QR
             </h2>
             <p className="text-xs text-slate-500">
-              Your camera and GPS are captured on-demand only to verify classroom
-              presence.
+              {geofenceRequired
+                ? "Your camera and GPS are captured on-demand only to verify classroom presence."
+                : "Geofencing is disabled for this session — scan the live QR code to check in."}
             </p>
           </div>
 
@@ -260,8 +319,9 @@ export default function StudentCheckInPage() {
                   )}
                 </div>
                 <p className="text-xs text-emerald-800">
-                  Checked in at {Math.round(success.record.distanceMeters)}m
-                  from classroom anchor.
+                  {success.record.distanceMeters != null
+                    ? `Checked in at ${Math.round(success.record.distanceMeters)}m from classroom anchor.`
+                    : "Checked in via live QR (geofencing disabled)."}
                 </p>
                 {success.pointsEnabled !== false && (
                   <p className="text-xs font-semibold text-emerald-900">
@@ -280,39 +340,53 @@ export default function StudentCheckInPage() {
             <>
               {/* GPS Readiness Card */}
               <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
-                    <LocateFixed className="h-4 w-4 text-indigo-600" />
-                    <span>Device GPS Status</span>
+                {geofenceRequired ? (
+                  <>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+                        <LocateFixed className="h-4 w-4 text-indigo-600" />
+                        <span>Device GPS Status</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void refreshGeo()}
+                        disabled={geoLoading}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-60"
+                      >
+                        <RefreshCw
+                          className={
+                            geoLoading ? "h-3 w-3 animate-spin" : "h-3 w-3"
+                          }
+                        />
+                        <span>{geoLoading ? "Locating..." : "Refresh GPS"}</span>
+                      </button>
+                    </div>
+
+                    {geo && !geoError && (
+                      <p className="text-xs text-emerald-700 flex items-center gap-1.5">
+                        <MapPin className="h-3.5 w-3.5 shrink-0" />
+                        <span>
+                          GPS ready (±{Math.round(geo.accuracy)}m accuracy)
+                        </span>
+                      </p>
+                    )}
+
+                    {geoError && (
+                      <p role="alert" className="text-xs text-rose-700">
+                        {geoError}
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+                      <MapPinOff className="h-4 w-4 text-amber-600" />
+                      <span>Geofencing Disabled</span>
+                    </div>
+                    <p className="text-xs text-slate-600">
+                      No GPS location verification is required for this session.
+                    </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => void refreshGeo()}
-                    disabled={geoLoading}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-60"
-                  >
-                    <RefreshCw
-                      className={
-                        geoLoading ? "h-3 w-3 animate-spin" : "h-3 w-3"
-                      }
-                    />
-                    <span>{geoLoading ? "Locating..." : "Refresh GPS"}</span>
-                  </button>
-                </div>
-
-                {geo && !geoError && (
-                  <p className="text-xs text-emerald-700 flex items-center gap-1.5">
-                    <MapPin className="h-3.5 w-3.5 shrink-0" />
-                    <span>
-                      GPS ready (±{Math.round(geo.accuracy)}m accuracy)
-                    </span>
-                  </p>
-                )}
-
-                {geoError && (
-                  <p role="alert" className="text-xs text-rose-700">
-                    {geoError}
-                  </p>
                 )}
               </div>
 

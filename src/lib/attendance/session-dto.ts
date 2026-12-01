@@ -5,6 +5,7 @@ export interface PublicAttendanceSessionDto {
   subjectId: string;
   teacherId: string;
   status: AttendanceSession["status"];
+  geofenceEnabled: boolean;
   radiusMeters: number;
   qrRotationSeconds: number;
   startedAt: Date;
@@ -13,9 +14,9 @@ export interface PublicAttendanceSessionDto {
   closedAt: Date | null;
   presentPoints: number;
   latePoints: number;
-  teacherLat?: number;
-  teacherLng?: number;
-  teacherAccuracyM?: number;
+  teacherLat?: number | null;
+  teacherLng?: number | null;
+  teacherAccuracyM?: number | null;
 }
 
 /**
@@ -30,6 +31,7 @@ export function toPublicSessionDto(
     subjectId: session.subjectId,
     teacherId: session.teacherId,
     status: session.status,
+    geofenceEnabled: session.geofenceEnabled !== false,
     radiusMeters: session.radiusMeters,
     qrRotationSeconds: session.qrRotationSeconds,
     startedAt: session.startedAt,
@@ -40,9 +42,15 @@ export function toPublicSessionDto(
     latePoints: session.latePoints,
     ...(includeTeacherLocation
       ? {
-          teacherLat: Number(session.teacherLat),
-          teacherLng: Number(session.teacherLng),
-          teacherAccuracyM: session.teacherAccuracyM,
+          teacherLat:
+            session.teacherLat !== null && session.teacherLat !== undefined
+              ? Number(session.teacherLat)
+              : null,
+          teacherLng:
+            session.teacherLng !== null && session.teacherLng !== undefined
+              ? Number(session.teacherLng)
+              : null,
+          teacherAccuracyM: session.teacherAccuracyM ?? null,
         }
       : {}),
   };

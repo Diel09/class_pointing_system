@@ -128,25 +128,52 @@ export async function POST(request: Request) {
     );
   }
 
-  const geofence = evaluateGeofence({
-    teacherLat: Number(session.teacherLat),
-    teacherLng: Number(session.teacherLng),
-    studentLat: parsed.data.studentLat,
-    studentLng: parsed.data.studentLng,
-    studentAccuracyM: parsed.data.studentAccuracyM,
-    radiusMeters: session.radiusMeters,
-  });
+  const geofenceEnabled = session.geofenceEnabled !== false;
+  let distanceMeters: number | null = null;
 
-  if (!geofence.allowed) {
-    return NextResponse.json(
-      {
-        error: geofence.message,
-        code: geofence.code,
-        distanceMeters: geofence.distanceMeters,
-        effectiveRadiusMeters: geofence.effectiveRadiusMeters,
-      },
-      { status: geofence.code === "ERR_LOW_GPS_ACCURACY" ? 400 : 403 }
-    );
+  if (geofenceEnabled) {
+    if (
+      parsed.data.studentLat == null ||
+      parsed.data.studentLng == null ||
+      parsed.data.studentAccuracyM == null
+    ) {
+      return jsonError(
+        "GPS coordinates are required for this geofenced attendance session.",
+        400,
+        "ERR_GPS_REQUIRED"
+      );
+    }
+
+    if (session.teacherLat == null || session.teacherLng == null) {
+      return jsonError(
+        "Classroom GPS anchor is not set for this session. Ask your teacher to refresh the GPS anchor or disable geofencing.",
+        409,
+        "ERR_ANCHOR_MISSING"
+      );
+    }
+
+    const geofence = evaluateGeofence({
+      teacherLat: Number(session.teacherLat),
+      teacherLng: Number(session.teacherLng),
+      studentLat: parsed.data.studentLat,
+      studentLng: parsed.data.studentLng,
+      studentAccuracyM: parsed.data.studentAccuracyM,
+      radiusMeters: session.radiusMeters,
+    });
+
+    if (!geofence.allowed) {
+      return NextResponse.json(
+        {
+          error: geofence.message,
+          code: geofence.code,
+          distanceMeters: geofence.distanceMeters,
+          effectiveRadiusMeters: geofence.effectiveRadiusMeters,
+        },
+        { status: geofence.code === "ERR_LOW_GPS_ACCURACY" ? 400 : 403 }
+      );
+    }
+
+    distanceMeters = geofence.distanceMeters;
   }
 
   if (now > session.lateCutoffAt) {
@@ -231,10 +258,12 @@ export async function POST(request: Request) {
           enrollmentId: enrollment.id,
           status: attendanceStatus,
           checkInMethod: "QR_SCAN",
-          studentLat: parsed.data.studentLat,
-          studentLng: parsed.data.studentLng,
-          studentAccuracyM: parsed.data.studentAccuracyM,
-          distanceMeters: geofence.distanceMeters,
+          studentLat: geofenceEnabled ? parsed.data.studentLat! : null,
+          studentLng: geofenceEnabled ? parsed.data.studentLng! : null,
+          studentAccuracyM: geofenceEnabled
+            ? parsed.data.studentAccuracyM!
+            : null,
+          distanceMeters,
           deviceHash,
           pointsAwarded,
           recordedAt: now,
@@ -260,7 +289,10 @@ export async function POST(request: Request) {
             escrowAfter: locked.escrowedBalance,
             referenceType: "AttendanceSession",
             referenceId: session.id,
-            note: `${attendanceStatus} check-in (${Math.round(geofence.distanceMeters)}m from anchor)`,
+            note:
+              distanceMeters !== null
+                ? `${attendanceStatus} check-in (${Math.round(distanceMeters)}m from anchor)`
+                : `${attendanceStatus} check-in (geofencing disabled)`,
             actorUserId: student.id,
           },
         });
@@ -277,7 +309,8 @@ export async function POST(request: Request) {
             sessionId: session.id,
             status: attendanceStatus,
             pointsAwarded,
-            distanceMeters: geofence.distanceMeters,
+            geofenceEnabled,
+            distanceMeters,
             availableBalance: newBalance,
           },
           ipAddress,
@@ -333,7 +366,8 @@ export async function POST(request: Request) {
         attemptedStudentId: student.id,
         attemptedStudentName: student.fullName,
         existingEnrollmentId: outcome.existingEnrollmentId,
-        distanceMeters: geofence.distanceMeters,
+        geofenceEnabled,
+        distanceMeters,
       },
       ipAddress,
     });

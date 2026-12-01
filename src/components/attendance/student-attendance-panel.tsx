@@ -8,6 +8,7 @@ import { AttendanceStatusBadge } from "./status-badge";
 interface StudentSessionItem {
   id: string;
   status: "OPEN" | "CLOSED";
+  geofenceEnabled?: boolean;
   radiusMeters: number;
   startedAt: string;
   presentCutoffAt: string;
@@ -101,6 +102,9 @@ export function StudentAttendancePanel({
                 hour: "2-digit",
                 minute: "2-digit",
               })}
+              {openSession.geofenceEnabled === false
+                ? " • Geofencing off (QR only)"
+                : ""}
             </p>
           </div>
           <Link

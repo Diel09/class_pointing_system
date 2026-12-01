@@ -73,6 +73,7 @@ export async function GET(
       endDate: subject.endDate,
       isArchived: subject.isArchived,
       pointsEnabled: subject.pointsEnabled,
+      geofenceEnabled: subject.geofenceEnabled,
       standingVisible: subject.standingVisible,
       allowNegativeBalance: subject.allowNegativeBalance,
       allowP2pTransfers: subject.allowP2pTransfers,
@@ -183,6 +184,9 @@ export async function PATCH(
         ...(parsed.data.pointsEnabled !== undefined
           ? { pointsEnabled: parsed.data.pointsEnabled }
           : {}),
+        ...(parsed.data.geofenceEnabled !== undefined
+          ? { geofenceEnabled: parsed.data.geofenceEnabled }
+          : {}),
         ...(parsed.data.allowNegativeBalance !== undefined
           ? { allowNegativeBalance: parsed.data.allowNegativeBalance }
           : {}),
@@ -227,6 +231,7 @@ export async function PATCH(
           endDate: prev.endDate?.toISOString() ?? null,
           isArchived: prev.isArchived,
           pointsEnabled: prev.pointsEnabled,
+          geofenceEnabled: prev.geofenceEnabled,
           allowNegativeBalance: prev.allowNegativeBalance,
           allowP2pTransfers: prev.allowP2pTransfers,
           p2pMaxPerTransfer: prev.p2pMaxPerTransfer,
@@ -244,6 +249,7 @@ export async function PATCH(
           endDate: subject.endDate?.toISOString() ?? null,
           isArchived: subject.isArchived,
           pointsEnabled: subject.pointsEnabled,
+          geofenceEnabled: subject.geofenceEnabled,
           allowNegativeBalance: subject.allowNegativeBalance,
           allowP2pTransfers: subject.allowP2pTransfers,
           p2pMaxPerTransfer: subject.p2pMaxPerTransfer,

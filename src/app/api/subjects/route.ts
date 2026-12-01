@@ -203,6 +203,9 @@ export async function POST(request: Request) {
         ...(parsed.data.pointsEnabled !== undefined
           ? { pointsEnabled: parsed.data.pointsEnabled }
           : {}),
+        ...(parsed.data.geofenceEnabled !== undefined
+          ? { geofenceEnabled: parsed.data.geofenceEnabled }
+          : {}),
         inviteCode,
       },
       include: {
@@ -240,6 +243,7 @@ export async function POST(request: Request) {
           startDate: created.startDate?.toISOString() ?? null,
           endDate: created.endDate?.toISOString() ?? null,
           pointsEnabled: created.pointsEnabled,
+          geofenceEnabled: created.geofenceEnabled,
           inviteCode: created.inviteCode,
         },
         ipAddress,

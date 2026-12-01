@@ -55,6 +55,7 @@ export async function GET(
 
     return NextResponse.json({
       pointsEnabled: member.data.subject.pointsEnabled,
+      geofenceEnabled: member.data.subject.geofenceEnabled !== false,
       sessions: formatted,
       openSessionId:
         sessions.find((session) => session.status === "OPEN")?.id ?? null,
@@ -85,6 +86,7 @@ export async function GET(
 
   return NextResponse.json({
     pointsEnabled: member.data.subject.pointsEnabled,
+    geofenceEnabled: member.data.subject.geofenceEnabled !== false,
     sessions: formatted,
     openSessionId:
       sessions.find((session) => session.status === "OPEN")?.id ?? null,
@@ -125,6 +127,22 @@ export async function POST(
     );
   }
 
+  const geofenceEnabled =
+    parsed.data.geofenceEnabled ?? owner.data.subject.geofenceEnabled !== false;
+
+  if (
+    geofenceEnabled &&
+    (parsed.data.teacherLat == null ||
+      parsed.data.teacherLng == null ||
+      parsed.data.teacherAccuracyM == null)
+  ) {
+    return jsonError(
+      "GPS coordinates are required when geofencing is enabled.",
+      400,
+      "ERR_GPS_REQUIRED"
+    );
+  }
+
   const existingOpen = await db.attendanceSession.findFirst({
     where: { subjectId: id, status: "OPEN" },
     select: { id: true },
@@ -156,9 +174,10 @@ export async function POST(
         subjectId: id,
         teacherId: owner.data.user.id,
         status: "OPEN",
-        teacherLat: parsed.data.teacherLat,
-        teacherLng: parsed.data.teacherLng,
-        teacherAccuracyM: parsed.data.teacherAccuracyM,
+        geofenceEnabled,
+        teacherLat: geofenceEnabled ? parsed.data.teacherLat! : null,
+        teacherLng: geofenceEnabled ? parsed.data.teacherLng! : null,
+        teacherAccuracyM: geofenceEnabled ? parsed.data.teacherAccuracyM! : null,
         radiusMeters: parsed.data.radiusMeters,
         qrSecret,
         qrRotationSeconds: parsed.data.qrRotationSeconds,
@@ -178,6 +197,7 @@ export async function POST(
         targetType: "AttendanceSession",
         targetId: created.id,
         afterState: {
+          geofenceEnabled,
           radiusMeters: created.radiusMeters,
           qrRotationSeconds: created.qrRotationSeconds,
           presentPoints: created.presentPoints,
